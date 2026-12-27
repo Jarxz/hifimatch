@@ -26,6 +26,15 @@ import { defineConfig } from 'vite';
  * externo del prototipo original: así queda self-hosted, sirve bajo el
  * mismo CSP script-src 'self' de vercel.json sin necesitar excepción
  * ninguna (mismo motivo por el que ar.html ya pasa esa CSP hoy).
+ *
+ * sala3d-prueba.html se suma al mismo entry por el mismo motivo de fondo
+ * (depende de three.js, nunca puede inlinearse en index.html — confirmado
+ * con un build real: un `import('three')` dinámico detrás de una condición
+ * en runtime igual terminó adentro de dist/index.html y disparó el canario
+ * de verificar-build.mjs). Es la ruta de prueba del incremento "escena 3D
+ * estática" de sala-3d — lee la sala/equipos de la query string
+ * (sala3d/estadoUrlPrueba.ts), no en vivo desde main.ts: son documentos
+ * HTML separados. Sin ningún link desde index.html/ar.html.
  */
 export default defineConfig({
   base: './',
@@ -33,7 +42,7 @@ export default defineConfig({
     target: 'es2022',
     outDir: 'dist',
     emptyOutDir: false,
-    rollupOptions: { input: ['ar.html', 'prototipo-ar.html'] },
+    rollupOptions: { input: ['ar.html', 'prototipo-ar.html', 'sala3d-prueba.html'] },
     sourcemap: false,
   },
 });

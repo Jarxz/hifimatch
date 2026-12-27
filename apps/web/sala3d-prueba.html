@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="robots" content="noindex, nofollow" />
+<title>The Hifi Match · Sala 3D (prueba)</title>
+<style>
+  :root { --bg:#0a0a0a; --fg:#f2f2f2; --muted:#8a8a8a; --line:#2a2a2a; }
+  html, body { margin:0; padding:0; min-height:100%; background:var(--bg); color:var(--fg); font-family:-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { padding:20px; }
+  h1 { font-size:17px; font-weight:500; letter-spacing:.01em; margin:0 0 6px; }
+  p.aviso { font-size:13px; color:var(--muted); line-height:1.5; max-width:62ch; margin:0 0 18px; }
+  #sala3d-contenedor { position:relative; width:100%; max-width:900px; aspect-ratio:4/3; border:1px solid var(--line); background:#111; }
+  #sala3d-canvas { width:100%; height:100%; display:block; touch-action:none; }
+  #sala3d-sin-webgl { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:24px; margin:0; text-align:center; font-size:14px; color:var(--muted); }
+  #sala3d-sin-webgl.hidden, .hidden { display:none !important; }
+  #sala3d-controles { display:flex; gap:10px; margin-top:14px; }
+  button { padding:10px 16px; border:1px solid var(--line); border-radius:0; background:transparent; color:var(--fg); font:inherit; font-size:12px; letter-spacing:.04em; text-transform:uppercase; cursor:pointer; }
+  button:hover { border-color:var(--fg); }
+</style>
+</head>
+<body>
+
+<h1>Sala 3D — vista de prueba</h1>
+<p class="aviso">
+  Ruta de prueba del incremento "arrastre de parlantes, asiento, rack y mesa" (sala3d-especificacion.md, Etapa 1) — no
+  enlazada desde el sitio real, <code>noindex</code>. Lee el estado de la sala/equipos de la query string (ver
+  <code>src/sala3d/estadoUrlPrueba.ts</code>); sin parámetros muestra la sala por defecto con parlante+amplificador.
+  Arrastrar un parlante, el asiento, el rack (amplificador/streamer/DAC, como un solo objeto) o la mesa los mueve
+  (funciona en "Planta" o en "Ver 3D"); arrastrar el fondo vacío orbita la cámara (sólo en "Ver 3D"). Soltar actualiza
+  la URL, para que recargar o compartir el link mantenga la posición.
+</p>
+
+<div id="sala3d-contenedor">
+  <canvas id="sala3d-canvas"></canvas>
+  <p id="sala3d-sin-webgl" class="hidden">Este navegador no soporta WebGL.</p>
+</div>
+<div id="sala3d-controles">
+  <button type="button" id="btn-sala3d-modo">Planta</button>
+  <button type="button" id="btn-sala3d-centrar">Centrar</button>
+</div>
+
+<script type="module" src="/src/sala3d/entradaPrueba.ts"></script>
+</body>
+</html>
