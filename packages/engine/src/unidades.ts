@@ -50,6 +50,23 @@ export function frecuenciaModoHz(terminos: ReadonlyArray<{ longitudM: number; or
   return (VELOCIDAD_SONIDO_MS / 2) * Math.sqrt(suma);
 }
 
+/** Grados → radianes (ángulos de la sala: el giro de los parlantes que se
+ * elige en grados y que la escena 3D aplica en radianes). */
+export function gradosARadianes(grados: number): number {
+  return (grados * Math.PI) / 180;
+}
+
+/** Radianes → grados: la inversa de `gradosARadianes`. */
+export function radianesAGrados(radianes: number): number {
+  return (radianes * 180) / Math.PI;
+}
+
+/** Fracción de 0 a 1 → porcentaje (un coeficiente de absorción α = 0,1 es
+ * «absorbe el 10 %», como se dice en pantalla). */
+export function fraccionAPorcentaje(fraccion: number): number {
+  return fraccion * 100;
+}
+
 /**
  * Convierte una sensibilidad medida a 2,83V/1m a su equivalente "a 1W/1m".
  * 2,83V sólo equivale a 1W cuando la impedancia es 8Ω (2,83² / 8 ≈ 1). Para otras

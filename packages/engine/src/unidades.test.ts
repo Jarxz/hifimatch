@@ -7,6 +7,9 @@ import {
   sensibilidadA1WDb,
   frecuenciaModoAxialHz,
   frecuenciaModoHz,
+  gradosARadianes,
+  radianesAGrados,
+  fraccionAPorcentaje,
 } from './unidades.ts';
 
 // Tolerancia estándar del proyecto: ±0,05 dB (ver docs/motor-mvp.md, cabecera).
@@ -116,4 +119,24 @@ test('frecuenciaModoHz — órdenes distintos de 1 también funcionan: ancho=3,6
     { longitudM: 2.4, orden: 1 },
   ]);
   assert.ok(Math.abs(f - 119.09722222222224) < 1e-9);
+});
+
+test('gradosARadianes — 180° = π rad, 90° = π/2, 0° = 0, -45° = -π/4', () => {
+  assert.equal(gradosARadianes(180), Math.PI);
+  assert.equal(gradosARadianes(90), Math.PI / 2);
+  assert.equal(gradosARadianes(0), 0);
+  assert.equal(gradosARadianes(-45), -Math.PI / 4);
+});
+
+test('radianesAGrados — π rad = 180°, π/6 = 30°, y es la inversa de gradosARadianes', () => {
+  assert.equal(radianesAGrados(Math.PI), 180);
+  assert.ok(Math.abs(radianesAGrados(Math.PI / 6) - 30) < 1e-12);
+  for (const g of [0, 12.5, 22.6, 45, 90, 270]) assert.ok(Math.abs(radianesAGrados(gradosARadianes(g)) - g) < 1e-12);
+});
+
+test('fraccionAPorcentaje — un coeficiente de absorción de 0..1 en porcentaje: 0,1 → 10 %, 0,85 → 85 %, 1 → 100 %', () => {
+  assert.equal(fraccionAPorcentaje(0), 0);
+  assert.ok(Math.abs(fraccionAPorcentaje(0.1) - 10) < 1e-12);
+  assert.ok(Math.abs(fraccionAPorcentaje(0.85) - 85) < 1e-12);
+  assert.equal(fraccionAPorcentaje(1), 100);
 });

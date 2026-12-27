@@ -1,7 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { calcularDisposicion, MARGEN_MURO_MIN_M } from '../../../../packages/engine/src/sala.ts';
-import { construirDisposicionVisual, FORMA_PARLANTE_POR_DEFECTO, FORMA_AMPLIFICADOR_POR_DEFECTO, FORMA_FUENTE_POR_DEFECTO, ANCLA_RACK_SEPARACION_M } from './geometriaSala3d.ts';
+import {
+  construirDisposicionVisual,
+  FORMA_PARLANTE_POR_DEFECTO,
+  FORMA_AMPLIFICADOR_POR_DEFECTO,
+  FORMA_FUENTE_POR_DEFECTO,
+  ANCLA_RACK_SEPARACION_M,
+  giroParlantesRad,
+  anguloHaciaAsientoGrados,
+  cruceEjes,
+  alfombraDe,
+  piezasDeMuro,
+  lineasReflexion,
+  estadoReflexion,
+} from './geometriaSala3d.ts';
+import { evaluarFiltroPeine, FILTRO_PEINE_ALPHA_REFLECTANTE_MAX } from '../../../../packages/engine/src/colocacion.ts';
+import { calcularDisposicionManual } from '../../../../packages/engine/src/sala.ts';
+import { gradosARadianes } from '../../../../packages/engine/src/unidades.ts';
 
 const SALA = { anchoM: 3.6, largoM: 5.0, altoM: 2.4 };
 const DISP = calcularDisposicion(SALA);
@@ -210,4 +226,176 @@ test('mueble: un parlante de columna no se apoya en un mueble — sin mueble, lo
   const v = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, apoyoParlantes: 'mueble' }, columna, columna, CON_EQUIPOS);
   assert.equal(v.mueble.visible, false);
   assert.notDeepEqual(v.amplificador.posicion, v.mueble.centro);
+});
+
+// ---- giro de los parlantes ----
+
+const IZQ = { x: 1, y: 1 };
+const DER = { x: 3, y: 1 };
+const ASIENTO = { x: 2, y: 3 };
+const cerca = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
+
+test('giro hacia el asiento: cada parlante mira exactamente al asiento (frente = +Z local)', () => {
+  const g = giroParlantesRad(IZQ, DER, ASIENTO, 'asiento', 0);
+  assert.ok(cerca(g.izqRad, Math.atan2(1, 2)));
+  assert.ok(cerca(g.derRad, Math.atan2(-1, 2)));
+});
+
+test('giro fijo: el izquierdo gira +θ hacia adentro y el derecho −θ; 0° = derechos hacia el fondo', () => {
+  const g = giroParlantesRad(IZQ, DER, ASIENTO, 'fijo', 20);
+  assert.ok(cerca(g.izqRad, gradosARadianes(20)));
+  assert.ok(cerca(g.derRad, -gradosARadianes(20)));
+  const recto = giroParlantesRad(IZQ, DER, ASIENTO, 'fijo', 0);
+  assert.deepEqual([recto.izqRad, recto.derRad], [0, -0]);
+});
+
+test('el ángulo que apunta al asiento, en grados, para pasar a «ángulo fijo» sin salto', () => {
+  assert.ok(cerca(anguloHaciaAsientoGrados(IZQ, DER, ASIENTO), (Math.atan2(1, 2) * 180) / Math.PI));
+});
+
+test('cruce de los ejes: en el asiento, delante, detrás o nunca', () => {
+  const enAsiento = giroParlantesRad(IZQ, DER, ASIENTO, 'asiento', 0);
+  assert.equal(cruceEjes(IZQ, DER, ASIENTO, enAsiento.izqRad, enAsiento.derRad).tipo, 'enElAsiento');
+  // 45°: se cruzan en y = 2, un metro antes del asiento.
+  const a45 = giroParlantesRad(IZQ, DER, ASIENTO, 'fijo', 45);
+  const c45 = cruceEjes(IZQ, DER, ASIENTO, a45.izqRad, a45.derRad);
+  assert.equal(c45.tipo, 'delante');
+  assert.ok(cerca(c45.distanciaM, 1, 1e-9));
+  // 20°: y = 1 + 1/tan(20°) ≈ 3,747, detrás del asiento.
+  const a20 = giroParlantesRad(IZQ, DER, ASIENTO, 'fijo', 20);
+  const c20 = cruceEjes(IZQ, DER, ASIENTO, a20.izqRad, a20.derRad);
+  assert.equal(c20.tipo, 'detras');
+  assert.ok(cerca(c20.distanciaM, 1 / Math.tan(gradosARadianes(20)) - 2, 1e-9));
+  // 0°: paralelos, no se cruzan.
+  assert.equal(cruceEjes(IZQ, DER, ASIENTO, 0, 0).tipo, 'noSeCruzan');
+});
+
+// ---- alfombra ----
+
+test('la alfombra va entre los parlantes y el asiento, girada hacia ellos, sin salirse de la sala', () => {
+  const a = alfombraDe(IZQ, DER, ASIENTO, 4, true, 'maderaLaminado');
+  assert.equal(a.visible, true);
+  assert.deepEqual(a.centro, { x: 2, y: 2 });
+  assert.ok(cerca(a.anguloRad, Math.atan2(0, -2)));
+  assert.ok(cerca(a.anchoM, Math.max(2 * 0.95, 1.2)));
+  assert.ok(cerca(a.fondoM, 2 * 0.72));
+  assert.ok(alfombraDe({ x: 0.3, y: 1 }, { x: 6.7, y: 1 }, { x: 3.5, y: 4 }, 7, true, 'hormigon').anchoM <= 7 - 0.4);
+});
+
+test('sin alfombra: apagada, o el piso ya es de alfombra', () => {
+  assert.equal(alfombraDe(IZQ, DER, ASIENTO, 4, false, 'maderaLaminado').visible, false);
+  assert.equal(alfombraDe(IZQ, DER, ASIENTO, 4, true, 'alfombra').visible, false);
+});
+
+test('construirDisposicionVisual: trae el giro y la alfombra; sin esos campos, al asiento y con alfombra', () => {
+  const v = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, piso: 'maderaLaminado' }, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
+  const g = giroParlantesRad(DISP.parlanteIzq, DISP.parlanteDer, DISP.puntoDulce, 'asiento', 0);
+  assert.deepEqual(v.giro, g);
+  assert.equal(v.alfombra.visible, true);
+  const fijo = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, giroParlantes: 'fijo', giroParlantesGrados: 10, alfombra: false }, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
+  assert.ok(cerca(fijo.giro.izqRad, gradosARadianes(10)));
+  assert.equal(fijo.alfombra.visible, false);
+});
+
+// ---- elementos de cada muro ----
+
+function dentro(piezas: ReturnType<typeof piezasDeMuro>, largo: number, alto: number): boolean {
+  return piezas.every((p) => p.u0 >= 0 && p.u1 <= largo + 1e-9 && p.u0 < p.u1 && p.v0 >= 0 && p.v1 <= alto + 1e-9 && p.v0 < p.v1);
+}
+
+test('elementos del muro: liso no agrega nada; cada elemento queda dentro del muro', () => {
+  const v = construirDisposicionVisual(SALA, DISP, ESTADO_BASE, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
+  const izq = v.muros.find((m) => m.nombre === 'izquierdo')!;
+  assert.deepEqual(izq.piezas, []);
+  for (const elemento of ['ventana', 'ventanalCompleto', 'ventanalConCortina', 'cortina', 'librero', 'panelAcustico', 'puerta', 'televisorOCuadro'] as const) {
+    for (const nombre of ['frontal', 'izquierdo'] as const) {
+      const m = { ...v.muros.find((x) => x.nombre === nombre)!, elemento };
+      const largo = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y);
+      const piezas = piezasDeMuro(m, SALA, v.limites);
+      assert.ok(piezas.length > 0, elemento + ' en ' + nombre);
+      assert.ok(dentro(piezas, largo, SALA.altoM), elemento + ' en ' + nombre);
+    }
+  }
+});
+
+test('el ventanal de muro a muro cubre el muro entero; el televisor va en el de los parlantes y el cuadro en los otros', () => {
+  const v = construirDisposicionVisual(SALA, DISP, ESTADO_BASE, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
+  const der = v.muros.find((m) => m.nombre === 'derecho')!;
+  assert.deepEqual(der.piezas.map((p) => [p.tipo, p.u0, p.u1, p.v0, p.v1]), [['vidrioCompleto', 0, 5, 0, 2.4]]);
+  const frontal = { ...v.muros.find((m) => m.nombre === 'frontal')!, elemento: 'televisorOCuadro' as const };
+  assert.deepEqual(piezasDeMuro(frontal, SALA, v.limites).map((p) => p.tipo), ['televisor']);
+  const fondo = { ...v.muros.find((m) => m.nombre === 'posterior')!, elemento: 'televisorOCuadro' as const };
+  assert.deepEqual(piezasDeMuro(fondo, SALA, v.limites).map((p) => p.tipo), ['cuadro']);
+});
+
+test('con la sala abierta a un lado, la ventana se centra en la sala y no en la zona abierta', () => {
+  const v = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, abiertaHacia: 'izquierda', tamanoAperturaM: 2, elementoMuroFrontal: 'ventana' }, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
+  const frontal = v.muros.find((m) => m.nombre === 'frontal')!;
+  const [p] = frontal.piezas;
+  // El muro empieza en x = -2: el centro de la sala (x = 1,8) está en u = 3,8.
+  assert.ok(cerca((p!.u0 + p!.u1) / 2, 3.8));
+});
+
+// ---- líneas de reflexión ----
+
+test('líneas de reflexión: las 10 del motor, y cada camino mide lo mismo que en el motor', () => {
+  const materiales = { muroFrontal: 'yesoCarton', muroPosterior: 'panelAcustico', muroIzquierdo: 'hormigon', muroDerecho: 'vidrio', piso: 'maderaLaminado', techo: 'yesoCarton' } as const;
+  const filtro = evaluarFiltroPeine(DISP, materiales);
+  const lineas = lineasReflexion(DISP, filtro, SALA.altoM);
+  assert.equal(lineas.length, 10);
+  const d3 = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const esperado: Record<string, number> = {
+    'frontal-izq': DISP.distanciaFrontalIzqM,
+    'frontal-der': DISP.distanciaFrontalDerM,
+    'lateral-izq': DISP.distanciaLateralIzqM,
+    'lateral-der': DISP.distanciaLateralDerM,
+    'trasera-izq': DISP.distanciaTraseraIzqM,
+    'trasera-der': DISP.distanciaTraseraDerM,
+    'piso-izq': DISP.distanciaPisoIzqM,
+    'piso-der': DISP.distanciaPisoDerM,
+    'techo-izq': DISP.distanciaTechoIzqM,
+    'techo-der': DISP.distanciaTechoDerM,
+  };
+  for (const l of lineas) {
+    const largo = d3(l.desde, l.punto) + d3(l.punto, l.hasta);
+    assert.ok(cerca(largo, esperado[l.reflexion + '-' + l.canal]!, 1e-9), l.reflexion + ' ' + l.canal);
+    assert.equal(l.desde.z, DISP.alturaM);
+    assert.equal(l.hasta.z, DISP.alturaM);
+  }
+  assert.equal(lineas.find((l) => l.reflexion === 'piso')!.punto.z, 0);
+  assert.equal(lineas.find((l) => l.reflexion === 'techo')!.punto.z, SALA.altoM);
+  assert.equal(lineas.find((l) => l.reflexion === 'lateral' && l.canal === 'izq')!.punto.x, 0);
+  assert.equal(lineas.find((l) => l.reflexion === 'lateral' && l.canal === 'der')!.punto.x, SALA.anchoM);
+});
+
+test('el estado de cada línea sale del motor: fuerte = aviso; absorbida = α sobre el umbral; si no, fuera del rango', () => {
+  const materiales = { muroFrontal: 'yesoCarton', muroPosterior: 'panelAcustico', muroIzquierdo: 'hormigon', muroDerecho: 'vidrio', piso: 'maderaLaminado', techo: 'yesoCarton' } as const;
+  const filtro = evaluarFiltroPeine(DISP, materiales);
+  const lineas = lineasReflexion(DISP, filtro, SALA.altoM);
+  filtro.forEach((r, i) => {
+    const esperado = r.severidad === 'warn' ? 'fuerte' : r.coeficienteAbsorcion >= FILTRO_PEINE_ALPHA_REFLECTANTE_MAX ? 'absorbida' : 'fueraDeRango';
+    assert.equal(lineas[i]!.estado, esperado, r.reflexion + ' ' + r.canal);
+  });
+  // Con panel acústico, ningún muro ni el cielo quedan fuertes. El piso de
+  // alfombra sí: su primer nulo (≈250 Hz) cae en la banda de 125 Hz, donde la
+  // alfombra absorbe 0,02 (reverberacion.ts). Es un dato del motor, no un error.
+  const tratado = { muroFrontal: 'panelAcustico', muroPosterior: 'panelAcustico', muroIzquierdo: 'panelAcustico', muroDerecho: 'panelAcustico', piso: 'alfombra', techo: 'panelAcustico' } as const;
+  const conTodoTratado = lineasReflexion(DISP, evaluarFiltroPeine(DISP, tratado), SALA.altoM);
+  assert.ok(conTodoTratado.filter((l) => l.reflexion !== 'piso').every((l) => l.estado === 'absorbida'));
+  assert.deepEqual(conTodoTratado.filter((l) => l.reflexion === 'piso').map((l) => l.estado), ['fuerte', 'fuerte']);
+});
+
+test('con los parlantes movidos a mano, las líneas siguen los puntos nuevos del motor', () => {
+  const d = calcularDisposicionManual(SALA, { x: 0.9, y: 1.1 }, { x: 2.5, y: 0.8 });
+  const lineas = lineasReflexion(d, evaluarFiltroPeine(d, { muroFrontal: 'hormigon', muroPosterior: 'hormigon', muroIzquierdo: 'hormigon', muroDerecho: 'hormigon', piso: 'hormigon', techo: 'hormigon' }), SALA.altoM);
+  const lat = lineas.find((l) => l.reflexion === 'lateral' && l.canal === 'izq')!;
+  assert.deepEqual([lat.punto.x, lat.punto.y], [d.reflexionIzq.x, d.reflexionIzq.y]);
+  assert.deepEqual([lat.desde.x, lat.desde.y], [0.9, 1.1]);
+});
+
+test("estadoReflexion: el aviso del motor es fuerte; sin aviso, absorbida si la superficie absorbe lo que pide la regla, si no, fuera de la zona", () => {
+  const base = { reflexion: "lateral", canal: "izq", deltaM: 0.6, primerNuloHz: 285, primerRefuerzoHz: 570 } as const;
+  assert.equal(estadoReflexion({ ...base, coeficienteAbsorcion: 0.1, severidad: "warn" }), "fuerte");
+  assert.equal(estadoReflexion({ ...base, coeficienteAbsorcion: FILTRO_PEINE_ALPHA_REFLECTANTE_MAX, severidad: "ok" }), "absorbida");
+  assert.equal(estadoReflexion({ ...base, primerNuloHz: 150, coeficienteAbsorcion: 0.1, severidad: "ok" }), "fueraDeRango");
 });

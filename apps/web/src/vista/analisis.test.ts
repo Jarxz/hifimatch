@@ -8,7 +8,7 @@ import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
 import { calcularDisposicion } from '../../../../packages/engine/src/sala.ts';
 import { techoModosDesdeSchroeder } from '../../../../packages/engine/src/modos.ts';
 import type { Materiales } from '../../../../packages/engine/src/reverberacion.ts';
-import { analizarCompartido, construirSnapshot } from './analisis.ts';
+import { analizarCompartido, analizarSala, construirSnapshot } from './analisis.ts';
 import type { EntradaAnalisis } from './analisis.ts';
 
 const MATERIALES: Materiales = {
@@ -85,4 +85,12 @@ test('el snapshot guarda el candado con el que se calculó, sin leer ningún est
   const d = calcularDisposicion(SALA);
   assert.equal(construirSnapshot(a, d, true, 'mod', 'jazzvocal', 'es').candadoAbierto, true);
   assert.equal(construirSnapshot(a, d, false, 'mod', 'jazzvocal', 'es').candadoAbierto, false);
+});
+
+test("la parte de sala sin equipos es la misma que usa el análisis completo (reverberación, techo y modos)", () => {
+  const a = analizarCompartido(BASE, "es");
+  const sala = analizarSala(SALA, MATERIALES);
+  assert.deepEqual(sala.resReverb, a.resReverb);
+  assert.equal(sala.techoModosHz, a.techoModosHz);
+  assert.deepEqual(sala.resModos, a.resModos);
 });

@@ -433,6 +433,235 @@ input[type='range'] {
   border-color: var(--tan);
   font-weight: 500;
 }
+.seg.tres {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.seg button {
+  line-height: 1.2;
+}
+/* Cómo sale cada rebote en la regla del motor; el texto lo dice igual. */
+.punto {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin: 0 6px 1px 0;
+  vertical-align: middle;
+  background: var(--dim);
+}
+.punto.fuerte {
+  background: var(--mid);
+}
+.punto.absorbida {
+  background: var(--ok);
+}
+.aviso {
+  font-size: 14px;
+  color: var(--mid);
+  margin: 10px 0 8px;
+}
+
+/* Medidas: cotas en la sala y la tabla (como en la maqueta). */
+#btn-medidas[aria-pressed='true'] {
+  background: var(--tan);
+  color: #120d06;
+  border-color: var(--tan);
+}
+#etiquetas-cotas {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.etiqueta.cota {
+  background: #f0c07a;
+  color: #120d06;
+  font-weight: 500;
+}
+.mt {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 6px 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+.mt th,
+.mt td {
+  padding: 3px;
+  text-align: center;
+}
+.mt thead th {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.mt thead th:first-child,
+.mt tbody th {
+  text-align: left;
+}
+.mt tbody th button {
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.2;
+  min-height: 44px;
+  /* Toda la celda: «Rack» solo mediría menos de 44 px de ancho. */
+  width: 100%;
+  min-width: 44px;
+}
+.mt tbody th button[aria-pressed='true'] {
+  color: var(--tan);
+}
+.mt input {
+  width: 100%;
+  min-width: 52px;
+  height: 44px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--up);
+  text-align: center;
+  padding: 0;
+}
+.mt input:focus-visible {
+  border-color: var(--tan);
+}
+.mt-v {
+  display: block;
+  color: var(--dim);
+}
+
+/* Las cifras (Medidas y Los números). */
+.cifras {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin: 10px 0;
+  font-variant-numeric: tabular-nums;
+}
+.cifras dt,
+.cifras dd {
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.cifras dt {
+  color: var(--dim);
+  font-size: 14px;
+  padding-right: 12px;
+}
+.cifras dd {
+  text-align: right;
+}
+.cifras dd small {
+  display: block;
+  font-size: 12px;
+  color: var(--dim);
+  max-width: 24ch;
+  margin-left: auto;
+}
+
+/* Ver el sonido: el rebote de la superficie elegida. */
+.fact {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0;
+  margin: 6px 0 10px;
+}
+.fact > p {
+  margin: 0;
+}
+.fact > p b {
+  font-weight: 500;
+}
+.fact.fuerte > p {
+  color: var(--mid);
+}
+.fact.absorbida > p {
+  color: var(--ok);
+}
+.fact ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 14px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.fact .wide {
+  margin-top: 10px;
+}
+
+/* Los números: cada regla con su capa y su fuente. */
+.regla {
+  border-bottom: 1px solid var(--line);
+}
+.regla summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 44px;
+  padding: 8px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.regla summary::-webkit-details-marker {
+  display: none;
+}
+.regla summary b {
+  flex-basis: 100%;
+  font-weight: 500;
+}
+.regla summary::after {
+  content: '+';
+  margin-left: auto;
+  color: var(--dim);
+}
+.regla[open] summary::after {
+  content: '–';
+}
+.regla > :not(summary) {
+  font-size: 14px;
+  color: var(--dim);
+}
+.regla .tx p,
+.regla > p {
+  margin: 6px 0;
+}
+.regla .calc {
+  font-variant-numeric: tabular-nums;
+  margin: 6px 0;
+}
+.capa {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.v {
+  font-size: 13px;
+}
+.v-ok {
+  color: var(--ok);
+}
+.v-warn {
+  color: var(--mid);
+}
+.v-alert {
+  color: var(--bad);
+}
+.v-dim,
+.v-sin-datos {
+  color: var(--dim);
+}
+.fuente {
+  font-size: 13px;
+  color: var(--dim);
+  margin: 8px 0;
+}
+.fuente a {
+  color: var(--tan);
+}
 #pie {
   display: flex;
   justify-content: space-between;
@@ -461,7 +690,8 @@ input[type='range'] {
 /* «Mover en 3D» desde la vista simple: sólo arrastrar y volver. */
 .modo-mover #tb,
 .modo-mover #chips,
-.modo-mover #pie {
+.modo-mover #pie,
+.modo-mover #btn-medidas {
   display: none;
 }
 .modo-mover #panel {

@@ -21,30 +21,51 @@
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { DisposicionVisualSala3d, LimitesSala } from './geometriaSala3d.ts';
+import type { DisposicionVisualSala3d, EstadoReflexion, LimitesSala, LineaReflexion, PiezaMuro, Punto3 } from './geometriaSala3d.ts';
 import { ANCLA_RACK_SEPARACION_M } from './geometriaSala3d.ts';
 import type { MaterialMuro, MaterialPiso } from '../../../../packages/engine/src/reverberacion.ts';
+import type { Punto } from '../../../../packages/engine/src/sala.ts';
 import type { FormaParlante, FormaAmplificador, FormaFuente } from '../../../../packages/data/src/forma.ts';
 import type { ApoyoParlantes, AsientoTipo } from '../estado.ts';
 
 export type SlotEquipo = 'parlanteIzq' | 'parlanteDer' | 'amplificador' | 'streamer' | 'dac';
 export const SLOTS: readonly SlotEquipo[] = ['parlanteIzq', 'parlanteDer', 'amplificador', 'streamer', 'dac'];
 export type ObjetivoArrastre = 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'rack' | 'mesa';
+/** Una superficie que se toca en la sala: sólo los muros (el piso se toca al
+ * girar la cámara y el cielo no se dibuja). */
+export type MuroTocado = 'frontal' | 'posterior' | 'izquierdo' | 'derecho';
 /** Severidad del resultado para colorear el cable ampli→parlantes (verde,
  * ámbar o rojo suave); `null` = todavía no hay resultado (gris). */
 export type TonoResultado = 'ok' | 'warn' | 'alert' | null;
+
+/** Una cota de «Medidas»: del centro de un objeto a un muro, sobre el piso,
+ * con su texto ya redactado por quien llama (el número va con el idioma). */
+export interface CotaEscena {
+  a: Punto;
+  b: Punto;
+  texto: string;
+}
 
 export interface ExtrasEscena {
   /** Peor de potencia y acople eléctrico del veredicto del motor. */
   tonoCable: TonoResultado;
   /** Severidad de `evaluarAnguloEscucha` (motor) para el triángulo. */
   tonoTriangulo: 'ok' | 'warn';
+  /** Rebotes de «Ver el sonido» (`lineasReflexion`); vacío o ausente, nada. */
+  reflexiones?: readonly LineaReflexion[];
+  /** Cotas de «Medidas» (`cotasDe`); vacío o ausente, nada. */
+  cotas?: readonly CotaEscena[];
 }
 
 /** Arena de la interfaz (sala3d-especificacion.md, «Reglas que no cambian»):
  * siluetas de los lugares vacíos. */
 const ARENA = 0xc9a26d;
 const TONO: Record<'ok' | 'warn' | 'alert' | 'nulo', number> = { ok: 0x9fcfae, warn: 0xe6c07a, alert: 0xec9a86, nulo: 0x8d8f8d };
+/** El rebote fuerte es un aviso del motor (`warn`, ámbar): ninguna regla de
+ * sala llega a error, así que nunca va en rojo. */
+const COLOR_REFLEXION: Record<EstadoReflexion, number> = { fuerte: TONO.warn, absorbida: TONO.ok, fueraDeRango: TONO.nulo };
+/** Cotas de «Medidas», del color de su etiqueta (la de la maqueta). */
+const COLOR_COTA = 0xf0c07a;
 
 // ---- medidas ilustrativas (m) ----
 const GROSOR_MURO_M = 0.08;
@@ -545,6 +566,123 @@ function construirMesa(): THREE.Group {
   return g;
 }
 
+// ---- lo que hay en cada muro (sólo dibujo: `piezasDeMuro`) ----
+
+const COLORES_LIBROS = [0x7c3b2c, 0xc9b48f, 0x35505a, 0x23272a, 0x8f8a7e, 0x5d6b4c] as const;
+
+/** Cuadro abstracto, sin figuras ni marcas. */
+function texturaCuadro(): THREE.CanvasTexture {
+  return texturaCanvas('cuadro', 256, (c, L, azar) => {
+    c.fillStyle = '#d8cdb8';
+    c.fillRect(0, 0, L, L);
+    c.fillStyle = '#3f4a4c';
+    c.fillRect(0, L * 0.6, L, L * 0.4);
+    c.fillStyle = '#b8864f';
+    c.beginPath();
+    c.arc(L * 0.64, L * 0.38, L * 0.16, 0, Math.PI * 2);
+    c.fill();
+    moteado(c, L, azar, 1400, 0.05, [1, 3]);
+  });
+}
+
+/** Copias de una caja unitaria (un pliegue, un libro) en una sola malla. */
+function repetidas(geometria: THREE.BufferGeometry, material: THREE.Material, matrices: readonly THREE.Matrix4[], colores?: readonly number[]): THREE.InstancedMesh {
+  const m = new THREE.InstancedMesh(geometria, material, matrices.length);
+  matrices.forEach((x, i) => m.setMatrixAt(i, x));
+  if (colores) colores.forEach((c, i) => m.setColorAt(i, new THREE.Color(c)));
+  return sombreada(m);
+}
+
+/** Una pieza con el frente hacia +Z, el respaldo en z = 0 y centrada en x; la
+ * altura `y` se mide desde el piso (igual que la maqueta). El ventanal de muro
+ * a muro no es pieza: reemplaza al muro entero. */
+function construirPieza(p: PiezaMuro): THREE.Group {
+  const g = new THREE.Group();
+  const w = p.u1 - p.u0;
+  const h = p.v1 - p.v0;
+  const yc = (p.v0 + p.v1) / 2;
+  switch (p.tipo) {
+    case 'ventana': {
+      // Marco claro, dos hojas con la noche detrás y el alféizar.
+      const marco = mat(0xe9e6df, { roughness: 0.6 });
+      const noche = new THREE.MeshStandardMaterial({ color: 0x2f4a66, emissive: 0x14263a, emissiveIntensity: 0.7, roughness: 0.08, metalness: 0.35 });
+      g.add(en(cajaR(w, h, 0.03, marco, 0.004), 0, yc, 0.015));
+      const hoja = (w - 0.18) / 2;
+      for (const x of [-(hoja / 2 + 0.03), hoja / 2 + 0.03]) g.add(en(new THREE.Mesh(new THREE.BoxGeometry(hoja, h - 0.12, 0.012), noche), x, yc, 0.036));
+      g.add(en(cajaR(w + 0.1, 0.04, 0.14, marco, 0.006), 0, p.v0 - 0.02, 0.07));
+      break;
+    }
+    case 'cortina': {
+      // Pliegues con volumen: cilindros que se montan, de a uno adelante y atrás.
+      const n = Math.max(3, Math.round(w / 0.11));
+      const paso = w / n;
+      const matrices = Array.from({ length: n }, (_, i) => new THREE.Matrix4().makeTranslation(-w / 2 + (i + 0.5) * paso, yc, 0.07 + (i % 2) * 0.025));
+      g.add(repetidas(new THREE.CylinderGeometry(0.062, 0.062, h, 12), mat(0x8b8072, { roughness: 1 }), matrices));
+      g.add(en(cajaR(w + 0.06, 0.04, 0.05, mat(0x2a2c2d, { metalness: 0.4, roughness: 0.5 }), 0.008), 0, p.v1 + 0.02, 0.08));
+      break;
+    }
+    case 'librero': {
+      const m = madera(0x4a2f1e, 0.6);
+      const fondo = 0.28;
+      g.add(en(cajaR(w, h, 0.02, m, 0.003), 0, yc, 0.01));
+      for (const x of [-(w / 2 - 0.015), w / 2 - 0.015]) g.add(en(cajaR(0.03, h, fondo, m, 0.004), x, yc, fondo / 2));
+      const niveles = 6;
+      const paso = (h - 0.03) / (niveles - 1);
+      const matrices: THREE.Matrix4[] = [];
+      const colores: number[] = [];
+      for (let i = 0; i < niveles; i++) {
+        const y = p.v0 + 0.015 + i * paso;
+        g.add(en(cajaR(w - 0.06, 0.03, fondo, m, 0.003), 0, y, fondo / 2));
+        if (i === niveles - 1) continue;
+        // Lomos de anchos y altos variados, con una secuencia fija (la de la maqueta).
+        let x = -w / 2 + 0.05;
+        let k = i * 5;
+        while (x < w / 2 - 0.08) {
+          const ancho = 0.03 + ((k * 7) % 5) * 0.011;
+          const alto = Math.min(0.2 + ((k * 11) % 6) * 0.017, paso - 0.05);
+          matrices.push(new THREE.Matrix4().makeScale(ancho - 0.004, alto, 0.17).setPosition(x + ancho / 2, y + 0.015 + alto / 2, 0.13));
+          colores.push(COLORES_LIBROS[k % COLORES_LIBROS.length]!);
+          x += ancho;
+          k++;
+        }
+      }
+      if (matrices.length > 0) g.add(repetidas(new THREE.BoxGeometry(1, 1, 1), mat(0xffffff, { roughness: 0.85 }), matrices, colores));
+      break;
+    }
+    case 'panel':
+      g.add(en(cajaR(w, h, 0.07, mat(0x3d4346, { roughness: 1 }), 0.012), 0, yc, 0.035));
+      break;
+    case 'puerta': {
+      g.add(en(cajaR(w + 0.1, h + 0.05, 0.04, mat(0xe4e0d6, { roughness: 0.6 }), 0.004), 0, p.v0 + (h + 0.05) / 2, 0.02));
+      g.add(en(cajaR(w - 0.04, h - 0.03, 0.03, madera(0x6b4630, 0.5), 0.004), 0, p.v0 + (h - 0.03) / 2, 0.045));
+      g.add(en(sombreada(new THREE.Mesh(new THREE.SphereGeometry(0.03, 16, 12), mat(ARENA, { metalness: 0.8, roughness: 0.3 }))), w / 2 - 0.1, p.v0 + 1, 0.08));
+      break;
+    }
+    case 'televisor':
+      g.add(en(cajaR(w, h, 0.04, mat(0x15181b, { roughness: 0.35, metalness: 0.4 }), 0.006), 0, yc, 0.025));
+      g.add(en(new THREE.Mesh(new THREE.PlaneGeometry(w - 0.03, h - 0.03), new THREE.MeshStandardMaterial({ color: 0x0c1013, roughness: 0.12, metalness: 0.3 })), 0, yc, 0.0455));
+      break;
+    case 'cuadro':
+      g.add(en(cajaR(w, h, 0.035, madera(0x2b211a, 0.55), 0.004), 0, yc, 0.0175));
+      g.add(en(new THREE.Mesh(new THREE.PlaneGeometry(w - 0.09, h - 0.09), mat(0xffffff, { map: texturaCuadro(), roughness: 0.9 })), 0, yc, 0.0355));
+      break;
+    case 'vidrioCompleto':
+      break;
+  }
+  return g;
+}
+
+/** Del marco de la sala (x = ancho, y = fondo, z = alto) al de three. */
+function v3(p: Punto3): THREE.Vector3 {
+  return new THREE.Vector3(p.x, p.z, p.y);
+}
+
+/** Líneas y marcas que no se tocan: ni se arrastran ni seleccionan un muro. */
+function sinToque<T extends THREE.Object3D>(o: T): T {
+  o.userData.sinToque = true;
+  return o;
+}
+
 // ---- la escena ----
 
 export interface SlotEscena {
@@ -562,6 +700,7 @@ export interface SlotEscena {
 }
 
 interface MuroEscena {
+  nombre: MuroTocado;
   objeto: THREE.Object3D;
   /** La cámara está del lado de afuera de este muro. */
   afuera: (camara: THREE.Vector3) => boolean;
@@ -572,6 +711,8 @@ export interface PuntosEtiqueta {
   fondo: THREE.Vector3;
   alto: THREE.Vector3;
   angulo: THREE.Vector3;
+  /** El texto de cada cota, en su punto medio. */
+  cotas: { punto: THREE.Vector3; texto: string }[];
 }
 
 export interface EscenaSala3d {
@@ -585,6 +726,8 @@ export interface EscenaSala3d {
   moverEquipos(v: DisposicionVisualSala3d, extras: ExtrasEscena): void;
   /** Oculta los muros que quedan entre la cámara y la sala (spec, «Cámara»). */
   ocultarMurosCercanos(camara: THREE.Vector3, planta: boolean): void;
+  /** El muro existe y la cámara, en esa posición, lo tapa (queda oculto). */
+  muroOcultoDesde(muro: MuroTocado, camara: THREE.Vector3): boolean;
   /** Saca el contenido de un slot del grafo (para animar su salida) sin
    * liberarlo: quien lo pide lo libera después con `liberarObjeto`. */
   extraerContenido(slot: SlotEquipo): THREE.Group | null;
@@ -644,7 +787,9 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
     objeto.position.set((m.a.x + m.b.x) / 2 + (sentido.x * t) / 2, limites.altoM / 2, (m.a.y + m.b.y) / 2 + (sentido.z * t) / 2);
     // rotation.y lleva +X hacia -Z: atan2(-dz, dx) alinea el largo con el muro (ficha `sala3d`).
     objeto.rotation.y = Math.atan2(-dz, dx);
-    if (m.material === 'vidrio') {
+    // Un ventanal de muro a muro se dibuja como el muro de vidrio, aunque el
+    // cálculo siga con el material del muro (el panel lo avisa).
+    if (m.material === 'vidrio' || m.piezas.some((p) => p.tipo === 'vidrioCompleto')) {
       const marco = mat(0x24272a, { metalness: 0.5, roughness: 0.45 });
       const vidrio = new THREE.MeshStandardMaterial({ color: 0x86b4d2, transparent: true, opacity: 0.38, emissive: 0x1b3a52, emissiveIntensity: 0.5, roughness: 0.08, metalness: 0.2, depthWrite: false });
       const h = limites.altoM;
@@ -661,6 +806,22 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
       malla.receiveShadow = true;
       objeto.add(malla);
     }
+    // Lo que hay en el muro, apoyado en su cara interior. Las piezas miran a
+    // +Z: del lado en que el +Z local del muro apunta afuera, se giran media
+    // vuelta (y su x cambia de signo).
+    const haciaAdentro = m.nombre === 'frontal' || m.nombre === 'derecho' ? 1 : -1;
+    const cara = new THREE.Group();
+    cara.position.set(0, -limites.altoM / 2, (haciaAdentro * t) / 2);
+    cara.rotation.y = haciaAdentro > 0 ? 0 : Math.PI;
+    for (const p of m.piezas) {
+      if (p.tipo === 'vidrioCompleto') continue;
+      const pieza = construirPieza(p);
+      pieza.position.x = haciaAdentro * ((p.u0 + p.u1) / 2 - largo / 2);
+      cara.add(pieza);
+    }
+    objeto.add(cara);
+    // Tocar el muro (o lo que cuelga de él) lo selecciona en el panel.
+    objeto.traverse((n) => (n.userData.superficie = m.nombre));
     grupo.add(objeto);
     const borde = m.nombre === 'frontal' || m.nombre === 'posterior' ? m.a.y : m.a.x;
     const afuera =
@@ -671,15 +832,15 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
           : m.nombre === 'izquierdo'
             ? (c: THREE.Vector3) => c.x < borde
             : (c: THREE.Vector3) => c.x > borde;
-    muros.push({ objeto, afuera });
+    muros.push({ nombre: m.nombre, objeto, afuera });
   }
 
-  // Alfombra entre los parlantes y el asiento (no sobre un piso de alfombra).
-  const texAlfombra = texturaPiso('alfombra').tex.clone();
-  texAlfombra.repeat.set(2, 2);
+  // Alfombra sobre el piso (`alfombraDe`): sólo dibujo, con su grano a escala
+  // real aunque cambie de tamaño al mover los parlantes o el asiento.
+  const telaAlfombra = texturaPiso('alfombra');
+  const texAlfombra = telaAlfombra.tex.clone();
   texturasPropias.push(texAlfombra);
   const alfombra = sombreada(new THREE.Mesh(new THREE.BoxGeometry(1, 0.012, 1), mat(0xb9b0a3, { map: texAlfombra, roughness: 1 })), false);
-  alfombra.visible = v.piso !== 'alfombra';
   grupo.add(alfombra);
 
   // Mueble bajo los parlantes, si van sobre mueble: también lleva los equipos.
@@ -780,7 +941,7 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
   const lineas = new THREE.Group();
   grupo.add(lineas);
   const cables: THREE.Mesh[] = [];
-  const etiquetas: PuntosEtiqueta = { ancho: new THREE.Vector3(), fondo: new THREE.Vector3(), alto: new THREE.Vector3(), angulo: new THREE.Vector3() };
+  const etiquetas: PuntosEtiqueta = { ancho: new THREE.Vector3(), fondo: new THREE.Vector3(), alto: new THREE.Vector3(), angulo: new THREE.Vector3(), cotas: [] };
 
   function rehacerLineas(vv: DisposicionVisualSala3d, ex: ExtrasEscena): void {
     lineas.children.forEach((c) => liberarObjeto(c));
@@ -795,7 +956,7 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
       const material = new THREE.LineDashedMaterial({ color: ex.tonoTriangulo === 'ok' ? TONO.ok : TONO.warn, dashSize: 0.09, gapSize: 0.06, transparent: true, opacity: 0.85 });
       const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([P[a]!, P[b]!]), material);
       l.computeLineDistances();
-      lineas.add(l);
+      lineas.add(sinToque(l));
     }
     etiquetas.angulo.set((izq.x + der.x + 2 * asientoP.x) / 4, y, (izq.y + der.y + 2 * asientoP.y) / 4);
 
@@ -812,8 +973,47 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
         const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([a, q(0.12), q(0.5), q(0.88), b]), 48, 0.008, 6), mat(c, { roughness: 0.45 }));
         // Qué parlante alimenta: la animación de entrada lo dibuja de a poco.
         m.userData.slot = k;
-        lineas.add(m);
+        lineas.add(sinToque(m));
         cables.push(m);
+      }
+    }
+
+    // «Ver el sonido»: parlante → punto de rebote → oído, con una marca donde
+    // rebota, del color de cómo sale en la regla de reflexiones del motor.
+    for (const r of ex.reflexiones ?? []) {
+      const material = new THREE.MeshBasicMaterial({ color: COLOR_REFLEXION[r.estado], transparent: true, opacity: 0.92 });
+      const desde = v3(r.desde);
+      const punto = v3(r.punto);
+      const hasta = v3(r.hasta);
+      for (const [a, b] of [[desde, punto], [punto, hasta]] as const) {
+        if (a.distanceTo(b) < 1e-3) continue;
+        lineas.add(sinToque(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 1, 0.007, 6), material)));
+      }
+      lineas.add(sinToque(en(new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), material), punto.x, punto.y, punto.z)));
+    }
+
+    // «Medidas»: del centro del objeto al muro, sobre el piso, con topes en
+    // las dos puntas; se dibujan encima de todo para leerse en cualquier vista.
+    etiquetas.cotas.length = 0;
+    const cotas = ex.cotas ?? [];
+    if (cotas.length > 0) {
+      const puntos: THREE.Vector3[] = [];
+      const ALTO_COTA_M = 0.025;
+      const TOPE_M = 0.06;
+      for (const c of cotas) {
+        const a = new THREE.Vector3(c.a.x, ALTO_COTA_M, c.a.y);
+        const b = new THREE.Vector3(c.b.x, ALTO_COTA_M, c.b.y);
+        const largo = a.distanceTo(b);
+        if (largo < 1e-3) continue;
+        // Perpendicular a la cota, en el piso.
+        const n = new THREE.Vector3(-(b.z - a.z) / largo, 0, (b.x - a.x) / largo).multiplyScalar(TOPE_M);
+        puntos.push(a, b, a.clone().add(n), a.clone().sub(n), b.clone().add(n), b.clone().sub(n));
+        etiquetas.cotas.push({ punto: a.clone().add(b).multiplyScalar(0.5), texto: c.texto });
+      }
+      if (puntos.length > 0) {
+        const trazo = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(puntos), new THREE.LineBasicMaterial({ color: COLOR_COTA, depthTest: false, transparent: true }));
+        trazo.renderOrder = 10;
+        lineas.add(sinToque(trazo));
       }
     }
   }
@@ -823,8 +1023,8 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
     for (const k of ['parlanteIzq', 'parlanteDer'] as const) {
       const p = vv[k].posicion;
       slots[k].raiz.position.set(p.x, 0, p.y);
-      // Casi de frente al asiento, como en la maqueta (puramente visual).
-      slots[k].raiz.rotation.y = Math.atan2(asientoP.x - p.x, asientoP.y - p.y) * 0.88;
+      // Hacia el asiento o con el ángulo fijo de Mi sala (sólo dibujo).
+      slots[k].raiz.rotation.y = k === 'parlanteIzq' ? vv.giro.izqRad : vv.giro.derRad;
     }
     const izq = vv.parlanteIzq.posicion;
     const der = vv.parlanteDer.posicion;
@@ -836,11 +1036,12 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
     asiento.position.set(asientoP.x, 0, asientoP.y);
     // Frente del asiento (+Z local) hacia el punto medio de los parlantes.
     asiento.rotation.y = Math.atan2(medio.x - asientoP.x, medio.y - asientoP.y);
-    const dist = Math.hypot(asientoP.x - medio.x, asientoP.y - medio.y);
-    const separacion = Math.hypot(der.x - izq.x, der.y - izq.y);
-    alfombra.scale.set(Math.min(Math.max(separacion * 0.95, 1.2), anchoTotal - 0.4), 1, Math.min(Math.max(dist * 0.72, 0.6), 2.6));
-    alfombra.position.set((medio.x + asientoP.x) / 2, 0.006, (medio.y + asientoP.y) / 2);
-    alfombra.rotation.y = asiento.rotation.y;
+    const a = vv.alfombra;
+    alfombra.visible = a.visible;
+    alfombra.scale.set(a.anchoM, 1, a.fondoM);
+    alfombra.position.set(a.centro.x, 0.006, a.centro.y);
+    alfombra.rotation.y = a.anguloRad;
+    texAlfombra.repeat.set(a.anchoM / telaAlfombra.ladoM, a.fondoM / telaAlfombra.ladoM);
     rack.position.set(vv.amplificador.posicion.x, 0, vv.amplificador.posicion.y);
     // `rotation.y = -θ` lleva el +X local a la dirección izquierdo → derecho.
     rack.rotation.y = vv.mueble.visible ? -vv.mueble.anguloRad : 0;
@@ -869,6 +1070,9 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
     moverEquipos: aplicarPosiciones,
     ocultarMurosCercanos(camara: THREE.Vector3, planta: boolean): void {
       for (const m of muros) m.objeto.visible = planta || !m.afuera(camara);
+    },
+    muroOcultoDesde(muro: MuroTocado, camara: THREE.Vector3): boolean {
+      return muros.some((m) => m.nombre === muro && m.afuera(camara));
     },
     extraerContenido(slot: SlotEquipo): THREE.Group | null {
       const s = slots[slot];

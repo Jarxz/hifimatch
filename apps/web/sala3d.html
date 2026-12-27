@@ -18,6 +18,7 @@
   <main id="vista" aria-label="Tu sala en 3D" data-i18n-aria="sala3d.vistaAria">
     <canvas id="sala3d-canvas"></canvas>
     <div id="etiqueta-angulo" class="etiqueta" aria-hidden="true" hidden></div>
+    <div id="etiquetas-cotas" aria-hidden="true"></div>
     <header id="top">
       <div class="marca">
         <a class="marca-nombre" href="./"><span>THE</span> HIFI MATCH</a>
@@ -30,6 +31,7 @@
     </header>
     <div id="tools" role="toolbar" aria-label="Vista de la sala" data-i18n-aria="sala3d.herramientasAria">
       <button type="button" id="btn-modo" data-i18n="sala3d.botonPlanta">Planta</button>
+      <button type="button" id="btn-medidas" aria-pressed="false" data-i18n="sala3d.botonMedidas">Medidas</button>
       <button type="button" id="btn-centrar" data-i18n="sala3d.botonCentrar">Centrar</button>
     </div>
     <div id="frase" role="status" aria-live="polite">

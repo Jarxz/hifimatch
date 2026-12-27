@@ -32,6 +32,18 @@ const OBLIGATORIOS: readonly CategoriaEquipo[] = ['spk', 'amp'];
 
 export type ObjetoMovible = 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'rack' | 'mesa';
 
+/** Hacia dónde miran los parlantes: al asiento, o con un ángulo fijo hacia
+ * adentro medido desde el eje de la sala (0° = derechos hacia el fondo). Es
+ * de dibujo: el motor supone parlantes sin directividad (colocacion.ts). */
+export type GiroParlantes = 'asiento' | 'fijo';
+
+/** Las superficies de la sala, cada una con su material (y los muros, con su
+ * elemento). Mismos nombres que `NombreMuro` de geometriaSala3d.ts. */
+export type MuroSala = 'izquierdo' | 'derecho' | 'frontal' | 'posterior';
+export type SuperficieSala = MuroSala | 'piso' | 'techo';
+export const MUROS: readonly MuroSala[] = ['izquierdo', 'derecho', 'frontal', 'posterior'];
+export const SUPERFICIES: readonly SuperficieSala[] = [...MUROS, 'piso', 'techo'];
+
 export interface EstadoConfigurador {
   spk: string | null;
   amp: string | null;
@@ -56,6 +68,12 @@ export interface EstadoConfigurador {
   elementoMuroDerecho: ElementoMuro;
   apoyoParlantes: ApoyoParlantes;
   asiento: AsientoTipo;
+  /** Alfombra sobre el piso, entre los parlantes y el asiento. De dibujo: el
+   * cálculo usa sólo el material del piso (ficha `sala3d`). */
+  alfombra: boolean;
+  giroParlantes: GiroParlantes;
+  /** Sólo con `giroParlantes = 'fijo'`: grados hacia adentro. */
+  giroParlantesGrados: number;
   /** Posición movida a mano. Sin clave: la que calcula el motor (parlantes y
    * asiento) o el ancla de `geometriaSala3d.ts` (rack y mesa). */
   posiciones: Partial<Record<ObjetoMovible, Punto>>;
@@ -70,6 +88,7 @@ export const LIMITES = {
   L: { min: 3, max: 9, paso: 0.1 },
   H: { min: 2.2, max: 3.5, paso: 0.05 },
   tamanoAperturaM: { min: 1, max: 6, paso: 0.1 },
+  giroParlantesGrados: { min: 0, max: 45, paso: 1 },
 } as const;
 
 /** En modo normal (simetría) cada parlante se queda en su mitad de la sala:
@@ -83,6 +102,7 @@ export const OPCIONES = {
   abiertaHacia: ['cerrada', 'atras', 'izquierda', 'derecha'] as readonly AbiertaHacia[],
   apoyoParlantes: ['atril', 'mueble'] as readonly ApoyoParlantes[],
   asiento: ['sillon', 'sofa'] as readonly AsientoTipo[],
+  giroParlantes: ['asiento', 'fijo'] as readonly GiroParlantes[],
   muro: ['hormigon', 'vidrio', 'madera', 'yesoCarton', 'panelAcustico', 'vacio'] as readonly MaterialMuro[],
   piso: ['hormigon', 'maderaLaminado', 'porcelanato', 'alfombra'] as readonly MaterialPiso[],
   techo: ['hormigon', 'madera', 'yesoCarton', 'panelAcustico'] as readonly MaterialTecho[],
@@ -105,8 +125,13 @@ const SITIO = {
   techo: ESTADO_SITIO.techo,
 };
 
+/** Lo que sólo tiene la sala 3D (la vista simple no lo conoce): la alfombra
+ * sobre el piso, como la que ya dibujaba la etapa 1, y los parlantes mirando
+ * al asiento. Mis sistemas los guardará con el corte de la etapa 4. */
+const SOLO_CONFIGURADOR = { alfombra: true, giroParlantes: 'asiento' as GiroParlantes, giroParlantesGrados: 0 };
+
 export function estadoPorDefecto(): EstadoConfigurador {
-  return { spk: null, amp: null, dac: null, streamer: null, ...SITIO, ...SALA3D_POR_DEFECTO, posiciones: {} };
+  return { spk: null, amp: null, dac: null, streamer: null, ...SITIO, ...SALA3D_POR_DEFECTO, ...SOLO_CONFIGURADOR, posiciones: {} };
 }
 
 export function salaDe(e: Pick<EstadoConfigurador, 'W' | 'L' | 'H'>): Sala {
@@ -221,6 +246,91 @@ export function requiereMoverLibre(e: EstadoConfigurador): boolean {
   return false;
 }
 
+// ---- muros, piso y cielo ----
+
+const CAMPO_MATERIAL = {
+  izquierdo: 'muroIzquierdo',
+  derecho: 'muroDerecho',
+  frontal: 'muroFrontal',
+  posterior: 'muroPosterior',
+  piso: 'piso',
+  techo: 'techo',
+} as const satisfies Record<SuperficieSala, keyof EstadoConfigurador>;
+
+const CAMPO_ELEMENTO = {
+  izquierdo: 'elementoMuroIzquierdo',
+  derecho: 'elementoMuroDerecho',
+  frontal: 'elementoMuroFrontal',
+  posterior: 'elementoMuroPosterior',
+} as const satisfies Record<MuroSala, keyof EstadoConfigurador>;
+
+/** Los materiales que acepta cada superficie: los del motor, con su
+ * coeficiente de absorción (reverberacion.ts). */
+export function opcionesMaterial(s: SuperficieSala): readonly string[] {
+  return s === 'piso' ? OPCIONES.piso : s === 'techo' ? OPCIONES.techo : OPCIONES.muro;
+}
+
+export function materialDe(e: EstadoConfigurador, s: SuperficieSala): MaterialMuro | MaterialPiso | MaterialTecho {
+  return e[CAMPO_MATERIAL[s]];
+}
+
+export function elementoDe(e: EstadoConfigurador, m: MuroSala): ElementoMuro {
+  return e[CAMPO_ELEMENTO[m]];
+}
+
+/** Cambia el material de una superficie. Un valor que esa superficie no
+ * acepta (el ladrillo, sin coeficiente con fuente; el vidrio en el piso)
+ * devuelve el mismo estado. */
+export function conMaterial(e: EstadoConfigurador, s: SuperficieSala, valor: string): EstadoConfigurador {
+  if (!opcionesMaterial(s).includes(valor)) return e;
+  return conCambios(e, { [CAMPO_MATERIAL[s]]: valor } as Partial<EstadoConfigurador>);
+}
+
+export function conElemento(e: EstadoConfigurador, m: MuroSala, valor: string): EstadoConfigurador {
+  if (!(OPCIONES.elemento as readonly string[]).includes(valor)) return e;
+  return conCambios(e, { [CAMPO_ELEMENTO[m]]: valor } as Partial<EstadoConfigurador>);
+}
+
+/** «Usar este material en todos» (los cuatro muros, como en la maqueta). */
+export function materialEnTodosLosMuros(e: EstadoConfigurador, valor: string): EstadoConfigurador {
+  if (!(OPCIONES.muro as readonly string[]).includes(valor)) return e;
+  const m = valor as MaterialMuro;
+  return conCambios(e, { muroFrontal: m, muroPosterior: m, muroIzquierdo: m, muroDerecho: m });
+}
+
+/**
+ * «Tratar» un rebote (Ver el sonido): un muro pasa a panel acústico, en el
+ * material (lo que usa el motor) y en el elemento (lo que se dibuja); el
+ * cielo, a panel acústico; el piso, a alfombra. El motor sólo conoce el
+ * material de cada superficie entera: el cálculo no distingue un panel
+ * puesto sólo en el punto de rebote (se dice en pantalla).
+ */
+export function tratarSuperficie(e: EstadoConfigurador, s: SuperficieSala): EstadoConfigurador {
+  if (s === 'piso') return conMaterial(e, 'piso', 'alfombra');
+  if (s === 'techo') return conMaterial(e, 'techo', 'panelAcustico');
+  return conElemento(conMaterial(e, s, 'panelAcustico'), s, 'panelAcustico');
+}
+
+/** El muro que falta por la zona abierta (`abiertaHacia`): el frontal nunca
+ * se abre. */
+export function ladoAbierto(e: Pick<EstadoConfigurador, 'abiertaHacia'>): MuroSala | null {
+  return e.abiertaHacia === 'atras' ? 'posterior' : e.abiertaHacia === 'izquierda' ? 'izquierdo' : e.abiertaHacia === 'derecha' ? 'derecho' : null;
+}
+
+/** Se dibujó un ventanal de muro a muro, pero el cálculo usa otro material:
+ * el panel ofrece usar el vidrio también en el cálculo. */
+export function pideVidrio(e: EstadoConfigurador, m: MuroSala): boolean {
+  const el = elementoDe(e, m);
+  return (el === 'ventanalCompleto' || el === 'ventanalConCortina') && materialDe(e, m) !== 'vidrio';
+}
+
+/** El lado está abierto en el dibujo, pero el cálculo todavía usa un muro
+ * ahí (`abiertaHacia` no entra al motor, ver estado.ts): el panel ofrece
+ * usar la abertura (`vacio`) en el cálculo. */
+export function pideAbertura(e: EstadoConfigurador, m: MuroSala): boolean {
+  return ladoAbierto(e) === m && materialDe(e, m) !== 'vacio';
+}
+
 /** Vuelve a la disposición que calcula el motor («Ubicar todo por mí»). */
 export function sinPosiciones(e: EstadoConfigurador): EstadoConfigurador {
   return { ...e, posiciones: {} };
@@ -311,6 +421,9 @@ export function leerConfigurador(texto: string | null, existe: (categoria: Categ
     elementoMuroDerecho: deLista(crudo.elementoMuroDerecho, OPCIONES.elemento, d.elementoMuroDerecho),
     apoyoParlantes: deLista(crudo.apoyoParlantes, OPCIONES.apoyoParlantes, d.apoyoParlantes),
     asiento: deLista(crudo.asiento, OPCIONES.asiento, d.asiento),
+    alfombra: typeof crudo.alfombra === 'boolean' ? crudo.alfombra : d.alfombra,
+    giroParlantes: deLista(crudo.giroParlantes, OPCIONES.giroParlantes, d.giroParlantes),
+    giroParlantesGrados: enRango(crudo.giroParlantesGrados, LIMITES.giroParlantesGrados, d.giroParlantesGrados),
     posiciones,
   });
 }

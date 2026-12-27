@@ -30,17 +30,19 @@ import { NIVEL_MOTOR } from '../vista/analisis.ts';
 import { tituloYSubtextoVeredicto } from '../vista/resultado.ts';
 import type { EtiquetaResultado } from '../vista/resultadosBusqueda.ts';
 import type { CategoriaEquipo, EstadoConfigurador } from './estadoConfigurador.ts';
-import { LIMITES, OPCIONES } from './estadoConfigurador.ts';
+import { LIMITES, OPCIONES, ORDEN_EQUIPOS } from './estadoConfigurador.ts';
+import type { CruceEjes } from './geometriaSala3d.ts';
+import { botonera, escapar } from './panelComun.ts';
 
-export type Seccion = CategoriaEquipo | 'sala';
-/** Las secciones de la etapa 1, en el orden de la maqueta. Subwoofer, Muros,
- * Medidas, Ver el sonido y Los números entran en las etapas siguientes. */
-export const SECCIONES: readonly Seccion[] = ['spk', 'amp', 'dac', 'streamer', 'sala'];
+export type Seccion = CategoriaEquipo | 'sala' | 'muros' | 'medidas' | 'sonido' | 'numeros';
+/** Las secciones, en el orden de la maqueta. El subwoofer entra después
+ * (etapa 3 del plan). */
+export const SECCIONES: readonly Seccion[] = ['spk', 'amp', 'dac', 'streamer', 'sala', 'muros', 'medidas', 'sonido', 'numeros'];
 
 export type EquipoElegido = ParlanteCat | AmplificadorCat | FuenteCat;
 
-function escapar(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export function esSeccionEquipo(s: Seccion): s is CategoriaEquipo {
+  return (ORDEN_EQUIPOS as readonly string[]).includes(s);
 }
 
 /** Un id de la sección pedida: primero lo hallado en internet en esta página
@@ -63,12 +65,23 @@ export function resolverEquipo(categoria: CategoriaEquipo, id: string): EquipoEl
 }
 
 export function seccionCompleta(e: EstadoConfigurador, s: Seccion): boolean {
-  return s !== 'sala' && e[s] !== null;
+  return esSeccionEquipo(s) && e[s] !== null;
 }
 
 function nombreSeccion(s: Seccion, idioma: Idioma): string {
   const t = textosDe(idioma);
-  return { spk: t.config.parlantes, amp: t.config.amplificador, dac: t.config.dac, streamer: t.config.streamer, sala: t.sala3d.seccionSala }[s];
+  const n = t.sala3d;
+  return {
+    spk: t.config.parlantes,
+    amp: t.config.amplificador,
+    dac: t.config.dac,
+    streamer: t.config.streamer,
+    sala: n.seccionSala,
+    muros: n.seccionMuros,
+    medidas: n.seccionMedidas,
+    sonido: n.seccionSonido,
+    numeros: n.seccionNumeros,
+  }[s];
 }
 
 /** Los chips de arriba del panel: `aria-pressed` = la sección abierta; la
@@ -168,14 +181,24 @@ export function modeloSeccionEquipo(categoria: CategoriaEquipo, eq: EquipoElegid
   );
 }
 
-type CampoDeslizador = 'W' | 'L' | 'H' | 'tamanoAperturaM';
+export type CampoDeslizador = 'W' | 'L' | 'H' | 'tamanoAperturaM' | 'giroParlantesGrados';
 
-/** Decimales de cada medida en pantalla: el alto avanza de a 5 cm. */
-const DECIMALES: Record<CampoDeslizador, number> = { W: 1, L: 1, H: 2, tamanoAperturaM: 1 };
+/** Decimales de cada medida en pantalla: el alto avanza de a 5 cm; el giro,
+ * de a un grado. */
+const DECIMALES: Record<CampoDeslizador, number> = { W: 1, L: 1, H: 2, tamanoAperturaM: 1, giroParlantesGrados: 0 };
 
-/** «3,6 m» / «3.6 m»: el valor de un deslizador, en el idioma de la página. */
+/** «3,6 m» / «3.6 m» (o «12°» en el giro): el valor de un deslizador, en el
+ * idioma de la página. */
 export function textoMedida(campo: CampoDeslizador, valor: number, idioma: Idioma): string {
-  return `${num(valor, DECIMALES[campo], idioma)} m`;
+  const v = num(valor, DECIMALES[campo], idioma);
+  return campo === 'giroParlantesGrados' ? `${v}°` : `${v} m`;
+}
+
+/** Dónde se cruzan los ejes de los parlantes (`cruceEjes`), en palabras. */
+export function textoCruce(c: CruceEjes, idioma: Idioma): string {
+  const t = textosDe(idioma).sala3d.cruce;
+  if (c.tipo === 'delante' || c.tipo === 'detras') return t[c.tipo]({ m: num(c.distanciaM, 2, idioma) });
+  return t[c.tipo];
 }
 
 function deslizador(campo: CampoDeslizador, rotulo: string, valor: number, idioma: Idioma): string {
@@ -187,28 +210,34 @@ function deslizador(campo: CampoDeslizador, rotulo: string, valor: number, idiom
   );
 }
 
-type CampoBotones = 'abiertaHacia' | 'apoyoParlantes' | 'asiento' | 'piso' | 'lvl' | 'genero';
+export type CampoBotones = 'abiertaHacia' | 'apoyoParlantes' | 'giroParlantes' | 'asiento' | 'lvl' | 'genero';
 
 function grupo<T extends string>(campo: CampoBotones, rotulo: string, opciones: readonly T[], actual: T, texto: (v: T) => string, aria?: (v: T) => string, clase = ''): string {
-  const botones = opciones
-    .map((v) => {
-      const etiqueta = aria ? ` aria-label="${aria(v)}"` : '';
-      return `<button type="button" data-campo="${campo}" data-valor="${v}" aria-pressed="${v === actual}"${etiqueta}>${texto(v)}</button>`;
-    })
-    .join('');
-  return `<p class="lab" id="lab-${campo}">${rotulo}</p><div class="seg${clase ? ' ' + clase : ''}" role="group" aria-labelledby="lab-${campo}">${botones}</div>`;
+  return botonera(
+    campo,
+    rotulo,
+    opciones.map((v) => ({ datos: { campo, valor: v }, texto: texto(v), pulsado: v === actual, ...(aria ? { aria: aria(v) } : {}) })),
+    clase
+  );
 }
 
-/** Mi sala (sala3d-especificacion.md, «Sala»): medidas, apertura, apoyo de
- * los parlantes, asiento, piso, volumen y tipo de música. Los materiales de
- * cada muro y los elementos van en «Muros» (etapa 2). */
-export function modeloSeccionSala(e: EstadoConfigurador, libre: boolean, idioma: Idioma): string {
+/** Mi sala (sala3d-especificacion.md, «Sala»): medidas, apertura, apoyo y
+ * giro de los parlantes, asiento, volumen y tipo de música. Los materiales de
+ * muros, piso y cielo, y lo que hay en cada muro, van en «Muros». `cruce`:
+ * dónde se cruzan los ejes de los parlantes en la disposición de ahora (el
+ * texto con id `cruce-ejes` se actualiza solo durante un arrastre). */
+export function modeloSeccionSala(e: EstadoConfigurador, libre: boolean, idioma: Idioma, cruce: CruceEjes): string {
   const t = textosDe(idioma);
   const s = t.sala3d;
   const c = t.config;
   const generos = { rockpop: c.generoRockPop, jazzvocal: c.generoJazzVocal, clasica: c.generoClasica };
   const niveles = { mod: c.nivelModerado, alto: c.nivelAlto, ref: c.nivelReferencia };
   const abierta = e.abiertaHacia !== 'cerrada' ? deslizador('tamanoAperturaM', s.zonaAbierta, e.tamanoAperturaM, idioma) + `<p class="note">${s.zonaAbiertaNota}</p>` : '';
+  const grados = e.giroParlantes === 'fijo' ? deslizador('giroParlantesGrados', s.giroGrados, e.giroParlantesGrados, idioma) : '';
+  const ubicar =
+    Object.keys(e.posiciones).length > 0
+      ? `<button type="button" class="wide" data-accion="ubicarTodo">${s.botonUbicar}</button><p class="note">${s.notaUbicar}</p>`
+      : '';
   return (
     deslizador('W', s.frente, e.W, idioma) +
     deslizador('L', s.fondo, e.L, idioma) +
@@ -216,10 +245,15 @@ export function modeloSeccionSala(e: EstadoConfigurador, libre: boolean, idioma:
     grupo('abiertaHacia', s.abiertaHacia, OPCIONES.abiertaHacia, e.abiertaHacia, (v) => s.abierta[v], (v) => s.abiertaAria[v], 'cuatro') +
     abierta +
     grupo('apoyoParlantes', s.apoyo, OPCIONES.apoyoParlantes, e.apoyoParlantes, (v) => s.apoyoOpciones[v], undefined, 'dos') +
+    grupo('giroParlantes', s.giro, OPCIONES.giroParlantes, e.giroParlantes, (v) => s.giroOpciones[v], undefined, 'dos') +
+    grados +
+    `<p class="note" id="cruce-ejes">${textoCruce(cruce, idioma)}</p>` +
+    `<p class="note">${s.notaGiro}</p>` +
     grupo('asiento', s.asiento, OPCIONES.asiento, e.asiento, (v) => s.asientoOpciones[v], undefined, 'dos') +
-    grupo('piso', c.piso, OPCIONES.piso, e.piso, (v) => c.materiales[v], undefined, 'dos') +
     grupo('lvl', s.nivel, OPCIONES.lvl, e.lvl, (v) => niveles[v]) +
     grupo('genero', c.genero, OPCIONES.genero, e.genero, (v) => generos[v]) +
+    `<p class="note">${s.notaMateriales}</p>` +
+    ubicar +
     `<p class="note">${libre ? s.notaMoverLibre : s.notaMover}</p>` +
     `<p class="note">${s.notaGestos}</p>`
   );

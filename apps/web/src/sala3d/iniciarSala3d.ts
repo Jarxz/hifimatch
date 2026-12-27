@@ -20,11 +20,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { construirEscenaSala3d, crearCamaras, crearIluminacion, liberarObjeto, liberarTexturasSala3d, ALTURA_CAIDA_M } from './escenaSala3d.ts';
-import type { EscenaSala3d, ExtrasEscena, ObjetivoArrastre, SlotEquipo } from './escenaSala3d.ts';
+import type { EscenaSala3d, ExtrasEscena, MuroTocado, ObjetivoArrastre, SlotEquipo } from './escenaSala3d.ts';
 import type { DisposicionVisualSala3d, LimitesSala } from './geometriaSala3d.ts';
 import type { Punto } from '../../../../packages/engine/src/sala.ts';
 
-export type { ObjetivoArrastre, SlotEquipo, ExtrasEscena, TonoResultado } from './escenaSala3d.ts';
+export type { ObjetivoArrastre, SlotEquipo, ExtrasEscena, TonoResultado, MuroTocado, CotaEscena } from './escenaSala3d.ts';
 export type ModoCamara = 'vista3d' | 'planta';
 
 export interface ElementosSala3d {
@@ -33,6 +33,8 @@ export interface ElementosSala3d {
   canvas: HTMLCanvasElement;
   /** Etiqueta HTML del ángulo de escucha, proyectada sobre el triángulo. */
   etiquetaAngulo: HTMLElement;
+  /** Donde van las etiquetas de las cotas de «Medidas» (una por cota). */
+  etiquetasCotas?: HTMLElement;
 }
 
 export interface CallbacksSala3d {
@@ -43,6 +45,8 @@ export interface CallbacksSala3d {
   onSoltar(objetivo: ObjetivoArrastre): void;
   /** Un toque sin arrastre sobre un objeto. */
   onTocar(objetivo: ObjetivoArrastre): void;
+  /** Un toque sin arrastre sobre un muro (o algo que cuelga de él). */
+  onTocarSuperficie?(muro: MuroTocado): void;
   /** Cualquier toque o rueda sobre la sala, antes de interpretarlo. */
   onInteraccion(): void;
 }
@@ -64,6 +68,8 @@ export interface ControladorSala3d {
   modo(): ModoCamara;
   alternarPlanta(): ModoCamara;
   centrar(): void;
+  /** Gira la cámara al otro lado si el muro elegido está oculto (sólo en 3D). */
+  mostrarMuro(muro: MuroTocado): void;
   volverAVistaGeneral(): void;
   terminarAnimaciones(): void;
   ponerEtiquetaAngulo(texto: string | null): void;
@@ -298,16 +304,57 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     renderer.render(mundo, cam);
 
     const etiqueta = el.etiquetaAngulo;
-    if (!textoAngulo) {
+    if (textoAngulo) {
+      const q = enPantalla(escena.etiquetas.angulo, cam, ancho, alto);
+      etiqueta.textContent = textoAngulo;
+      etiqueta.hidden = !q.dentro;
+      etiqueta.style.transform = `translate(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px) translate(-50%, -50%)`;
+    } else {
       etiqueta.hidden = true;
-      return;
     }
-    proyeccion.copy(escena.etiquetas.angulo).project(cam);
+    pintarCotas(cam, ancho, alto);
+  }
+
+  /** Un punto de la escena en píxeles del recuadro; `dentro` = se ve y no
+   * queda pegado al borde. */
+  function enPantalla(p: THREE.Vector3, cam: THREE.Camera, ancho: number, alto: number): { x: number; y: number; dentro: boolean } {
+    proyeccion.copy(p).project(cam);
     const x = ((proyeccion.x + 1) / 2) * ancho;
     const y = ((1 - proyeccion.y) / 2) * alto;
-    etiqueta.textContent = textoAngulo;
-    etiqueta.hidden = proyeccion.z > 1 || x < 24 || x > ancho - 24 || y < 24 || y > alto - 24;
-    etiqueta.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
+    return { x, y, dentro: proyeccion.z <= 1 && x >= 24 && x <= ancho - 24 && y >= 24 && y <= alto - 24 };
+  }
+
+  /** Separación vertical entre dos etiquetas de cota que caerían encima. */
+  const PASO_ETIQUETAS_PX = 23.5;
+  const etiquetasCota: HTMLElement[] = [];
+
+  function pintarCotas(cam: THREE.Camera, ancho: number, alto: number): void {
+    const caja = el.etiquetasCotas;
+    if (!caja) return;
+    const cotas = escena.etiquetas.cotas;
+    while (etiquetasCota.length < cotas.length) {
+      const s = document.createElement('span');
+      s.className = 'etiqueta cota';
+      s.hidden = true;
+      caja.appendChild(s);
+      etiquetasCota.push(s);
+    }
+    const ocupadas: { x: number; y: number }[] = [];
+    etiquetasCota.forEach((s, i) => {
+      const c = cotas[i];
+      if (!c) {
+        s.hidden = true;
+        return;
+      }
+      const q = enPantalla(c.punto, cam, ancho, alto);
+      let y = q.y;
+      // Dos cotas que caen en el mismo lugar se apilan en vez de taparse.
+      while (ocupadas.some((o) => Math.abs(o.x - q.x) < 60 && Math.abs(o.y - y) < PASO_ETIQUETAS_PX - 1)) y += PASO_ETIQUETAS_PX;
+      ocupadas.push({ x: q.x, y });
+      s.textContent = c.texto;
+      s.hidden = !q.dentro;
+      s.style.transform = `translate(${q.x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
+    });
   }
 
   function marcarSucio(): void {
@@ -462,6 +509,17 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     return null;
   }
 
+  /** El muro bajo el puntero: la primera malla visible tocada que no sea una
+   * línea o una marca (`userData.sinToque`). El piso no cuenta. */
+  function superficieBajo(ev: PointerEvent): MuroTocado | null {
+    raycaster.setFromCamera(ndc(ev), camaraActiva());
+    for (const impacto of raycaster.intersectObjects(escena.grupo.children, true)) {
+      if (impacto.object.userData.sinToque || !visibleEnCadena(impacto.object)) continue;
+      return (impacto.object.userData as { superficie?: MuroTocado }).superficie ?? null;
+    }
+    return null;
+  }
+
   function puntoEnSuelo(ev: PointerEvent): Punto | null {
     raycaster.setFromCamera(ndc(ev), camaraActiva());
     return raycaster.ray.intersectPlane(planoSuelo, puntoSuelo) ? { x: puntoSuelo.x, y: puntoSuelo.z } : null;
@@ -566,7 +624,14 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     if (!gesto) return;
     const g = gesto;
     gesto = null;
-    if (g.tipo !== 'objeto' || !g.objetivo) return;
+    if (g.tipo !== 'objeto' || !g.objetivo) {
+      // Un toque en el fondo, sin girar ni desplazar: ¿cayó en un muro?
+      if (!cancelado && g.movido < UMBRAL_TOQUE_PX && cb.onTocarSuperficie) {
+        const muro = superficieBajo(ev);
+        if (muro) cb.onTocarSuperficie(muro);
+      }
+      return;
+    }
     el.canvas.style.cursor = '';
     if (g.movido >= UMBRAL_TOQUE_PX) cb.onSoltar(g.objetivo);
     else if (!cancelado) cb.onTocar(g.objetivo);
@@ -686,6 +751,28 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     marcarSucio();
   }
 
+  /** Donde queda la cámara en 3D con esta órbita (misma cuenta que `dibujar`). */
+  function posicionOrbita(o: Orbita): THREE.Vector3 {
+    const c = Math.cos(o.e);
+    return new THREE.Vector3(o.tx + Math.sin(o.a) * c * o.r, o.ty + Math.sin(o.e) * o.r, o.tz + Math.cos(o.a) * c * o.r);
+  }
+
+  /** Si el muro elegido en el panel queda oculto desde donde va la cámara,
+   * la cámara pasa al otro lado: espeja el giro de izquierda a derecha (muros
+   * laterales) o de adelante hacia atrás (parlantes y fondo). En planta se ven
+   * todos: no hace nada. */
+  function mostrarMuro(muro: MuroTocado): void {
+    if (modo !== 'vista3d' || !escena.muroOcultoDesde(muro, posicionOrbita(goal))) return;
+    normalizarGiro();
+    goal.a = muro === 'izquierdo' || muro === 'derecho' ? -goal.a : Math.PI - goal.a;
+    // El camino corto: que la cámara no dé la vuelta larga alrededor de la sala.
+    while (goal.a - orb.a > Math.PI) goal.a -= 2 * Math.PI;
+    while (goal.a - orb.a < -Math.PI) goal.a += 2 * Math.PI;
+    enFoco = false;
+    if (reducido()) Object.assign(orb, goal);
+    marcarSucio();
+  }
+
   function volverAVistaGeneral(): void {
     vistaGeneral();
     if (reducido()) Object.assign(orb, goal);
@@ -704,6 +791,8 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     for (const s of salidas) liberarObjeto(s.objeto);
     salidas.length = 0;
     entradas.clear();
+    etiquetasCota.forEach((s) => s.remove());
+    etiquetasCota.length = 0;
     escena.dispose();
     luces.dispose();
     entorno.dispose();
@@ -717,6 +806,7 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     modo: () => modo,
     alternarPlanta,
     centrar,
+    mostrarMuro,
     volverAVistaGeneral,
     terminarAnimaciones,
     ponerEtiquetaAngulo(texto: string | null): void {

@@ -13,7 +13,19 @@ import {
   materialesDe,
   disposicionDe,
   LIMITES,
+  OPCIONES,
   CLAVE_CONFIGURADOR,
+  SUPERFICIES,
+  MUROS,
+  materialDe,
+  elementoDe,
+  conMaterial,
+  conElemento,
+  materialEnTodosLosMuros,
+  tratarSuperficie,
+  ladoAbierto,
+  pideVidrio,
+  pideAbertura,
 } from './estadoConfigurador.ts';
 import { calcularDisposicion, calcularDisposicionManual, calcularDisposicionAsientoManual, MARGEN_MURO_MIN_M } from '../../../../packages/engine/src/sala.ts';
 import { MARGEN_RACK_M } from './geometriaSala3d.ts';
@@ -186,4 +198,108 @@ test('al recargar, «Mover libre» vuelve encendido sólo si lo guardado no cabe
   assert.equal(requiereMoverLibre(moverObjeto(base, 'mesa', { x: 2, y: 2 }, true)), true);
   // Después de simetrizar vuelve a caber en el modo normal.
   assert.equal(requiereMoverLibre(simetrizar(moverObjeto(base, 'parlanteIzq', { x: 0.6, y: 0.9 }, true))), false);
+});
+
+// ---- muros, piso, cielo, alfombra y giro de los parlantes ----
+
+test('por defecto: alfombra sobre el piso y parlantes apuntando al asiento', () => {
+  const e = estadoPorDefecto();
+  assert.equal(e.alfombra, true);
+  assert.equal(e.giroParlantes, 'asiento');
+  assert.equal(e.giroParlantesGrados, 0);
+  assert.deepEqual(LIMITES.giroParlantesGrados, { min: 0, max: 45, paso: 1 });
+  assert.deepEqual(OPCIONES.giroParlantes, ['asiento', 'fijo']);
+});
+
+test('lo guardado antes de la alfombra y el giro se lee con sus valores por defecto', () => {
+  const viejo = JSON.parse(serializarConfigurador(estadoPorDefecto()));
+  delete viejo.alfombra;
+  delete viejo.giroParlantes;
+  delete viejo.giroParlantesGrados;
+  const e = leerConfigurador(JSON.stringify(viejo), existeTodo);
+  assert.equal(e.alfombra, true);
+  assert.equal(e.giroParlantes, 'asiento');
+  assert.equal(e.giroParlantesGrados, 0);
+});
+
+test('la alfombra y el giro se guardan y vuelven iguales; un valor desconocido vuelve al de defecto', () => {
+  const e = conCambios(estadoPorDefecto(), { alfombra: false, giroParlantes: 'fijo', giroParlantesGrados: 12 });
+  const leido = leerConfigurador(serializarConfigurador(e), existeTodo);
+  assert.deepEqual([leido.alfombra, leido.giroParlantes, leido.giroParlantesGrados], [false, 'fijo', 12]);
+  const malo = JSON.parse(serializarConfigurador(e));
+  malo.alfombra = 'sí';
+  malo.giroParlantes = 'loco';
+  malo.giroParlantesGrados = 99;
+  const corregido = leerConfigurador(JSON.stringify(malo), existeTodo);
+  assert.deepEqual([corregido.alfombra, corregido.giroParlantes, corregido.giroParlantesGrados], [true, 'asiento', 0]);
+});
+
+test('las seis superficies: cuatro muros, piso y cielo, cada una con su material', () => {
+  assert.deepEqual(SUPERFICIES, ['izquierdo', 'derecho', 'frontal', 'posterior', 'piso', 'techo']);
+  assert.deepEqual(MUROS, ['izquierdo', 'derecho', 'frontal', 'posterior']);
+  const e = estadoPorDefecto();
+  assert.equal(materialDe(e, 'frontal'), e.muroFrontal);
+  assert.equal(materialDe(e, 'izquierdo'), e.muroIzquierdo);
+  assert.equal(materialDe(e, 'piso'), e.piso);
+  assert.equal(materialDe(e, 'techo'), e.techo);
+  assert.equal(elementoDe(e, 'posterior'), e.elementoMuroPosterior);
+});
+
+test('conMaterial cambia sólo esa superficie y sólo con un material que el motor conoce', () => {
+  const e = estadoPorDefecto();
+  const izq = conMaterial(e, 'izquierdo', 'vidrio');
+  assert.equal(izq.muroIzquierdo, 'vidrio');
+  assert.equal(izq.muroDerecho, e.muroDerecho);
+  assert.equal(conMaterial(e, 'piso', 'maderaLaminado').piso, 'maderaLaminado');
+  assert.equal(conMaterial(e, 'techo', 'madera').techo, 'madera');
+  // Sin coeficiente con fuente (ladrillo) o de otra superficie: no cambia nada.
+  assert.equal(conMaterial(e, 'izquierdo', 'ladrillo'), e);
+  assert.equal(conMaterial(e, 'piso', 'vidrio'), e);
+  assert.equal(conMaterial(e, 'techo', 'vacio'), e);
+});
+
+test('conElemento cambia el elemento de un muro y rechaza uno desconocido', () => {
+  const e = estadoPorDefecto();
+  const v = conElemento(e, 'derecho', 'ventanalCompleto');
+  assert.equal(v.elementoMuroDerecho, 'ventanalCompleto');
+  assert.equal(v.elementoMuroIzquierdo, e.elementoMuroIzquierdo);
+  assert.equal(conElemento(e, 'derecho', 'chimenea'), e);
+});
+
+test('«Usar este material en todos» cambia los cuatro muros y no el piso ni el cielo', () => {
+  const e = estadoPorDefecto();
+  const m = materialEnTodosLosMuros(e, 'madera');
+  assert.deepEqual([m.muroFrontal, m.muroPosterior, m.muroIzquierdo, m.muroDerecho], ['madera', 'madera', 'madera', 'madera']);
+  assert.deepEqual([m.piso, m.techo], [e.piso, e.techo]);
+  assert.equal(materialEnTodosLosMuros(e, 'alfombra'), e);
+});
+
+test('«Tratar»: un muro pasa a panel acústico (material y elemento), el cielo a panel y el piso a alfombra', () => {
+  const e = conCambios(estadoPorDefecto(), { piso: 'maderaLaminado', techo: 'hormigon' });
+  const muro = tratarSuperficie(e, 'izquierdo');
+  assert.equal(muro.muroIzquierdo, 'panelAcustico');
+  assert.equal(muro.elementoMuroIzquierdo, 'panelAcustico');
+  assert.equal(muro.muroDerecho, e.muroDerecho);
+  assert.equal(tratarSuperficie(e, 'techo').techo, 'panelAcustico');
+  assert.equal(tratarSuperficie(e, 'piso').piso, 'alfombra');
+});
+
+test('el lado abierto de la sala es un muro: atrás = posterior', () => {
+  const e = estadoPorDefecto();
+  assert.equal(ladoAbierto(e), null);
+  assert.equal(ladoAbierto(conCambios(e, { abiertaHacia: 'atras' })), 'posterior');
+  assert.equal(ladoAbierto(conCambios(e, { abiertaHacia: 'izquierda' })), 'izquierdo');
+  assert.equal(ladoAbierto(conCambios(e, { abiertaHacia: 'derecha' })), 'derecho');
+});
+
+test('avisos de dibujo y cálculo distintos: ventanal sin vidrio y lado abierto con material', () => {
+  const e = estadoPorDefecto();
+  const ventanal = conElemento(e, 'derecho', 'ventanalCompleto');
+  assert.equal(pideVidrio(ventanal, 'derecho'), true);
+  assert.equal(pideVidrio(conMaterial(ventanal, 'derecho', 'vidrio'), 'derecho'), false);
+  assert.equal(pideVidrio(conElemento(e, 'derecho', 'ventana'), 'derecho'), false);
+  const abierta = conCambios(e, { abiertaHacia: 'izquierda' });
+  assert.equal(pideAbertura(abierta, 'izquierdo'), true);
+  assert.equal(pideAbertura(abierta, 'derecho'), false);
+  assert.equal(pideAbertura(conMaterial(abierta, 'izquierdo', 'vacio'), 'izquierdo'), false);
 });

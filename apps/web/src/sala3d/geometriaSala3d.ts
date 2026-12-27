@@ -15,6 +15,10 @@
  */
 import type { Sala, DisposicionSala, Punto } from '../../../../packages/engine/src/sala.ts';
 import { MARGEN_MURO_MIN_M } from '../../../../packages/engine/src/sala.ts';
+import type { NombreReflexion, ResultadoFiltroPeine } from '../../../../packages/engine/src/colocacion.ts';
+import { FILTRO_PEINE_ALPHA_REFLECTANTE_MAX } from '../../../../packages/engine/src/colocacion.ts';
+import { gradosARadianes, radianesAGrados } from '../../../../packages/engine/src/unidades.ts';
+import type { GiroParlantes } from './estadoConfigurador.ts';
 import type { MaterialMuro, MaterialPiso, MaterialTecho } from '../../../../packages/engine/src/reverberacion.ts';
 import type { AbiertaHacia, ElementoMuro, ApoyoParlantes, AsientoTipo } from '../estado.ts';
 import type { FormaParlante, FormaAmplificador, FormaFuente } from '../../../../packages/data/src/forma.ts';
@@ -45,6 +49,50 @@ export interface MuroDescriptor {
   /** Extremos del muro en el plano XY (altura la da `limites.altoM`). */
   a: Punto;
   b: Punto;
+  /** Lo que se dibuja sobre el muro según `elemento` (`piezasDeMuro`). */
+  piezas: PiezaMuro[];
+}
+
+/**
+ * Una pieza de un elemento de muro, en metros y en el marco del muro: `u`
+ * a lo largo, desde `a` hacia `b`; `v`, la altura desde el piso. Sólo
+ * dibujo: ni el elemento ni sus medidas entran al cálculo (no hay
+ * coeficientes con fuente para ventanas, cortinas o libreros; el motor usa el
+ * material del muro). Tamaños ilustrativos, como todo el mobiliario.
+ */
+export interface PiezaMuro {
+  tipo: 'ventana' | 'vidrioCompleto' | 'cortina' | 'librero' | 'panel' | 'puerta' | 'televisor' | 'cuadro';
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+}
+
+/** Un punto en el marco de la sala, con altura: x = ancho, y = profundidad
+ * desde el muro de los parlantes, z = altura sobre el piso. */
+export interface Punto3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Cómo sale cada rebote en la regla de reflexiones del motor
+ * (`evaluarFiltroPeine`): `fuerte` = su aviso (nulo en la zona audible,
+ * contra una superficie que casi no absorbe); `absorbida` = la superficie
+ * absorbe al menos `FILTRO_PEINE_ALPHA_REFLECTANTE_MAX`; `fueraDeRango` =
+ * reflectante, pero el nulo cae fuera de la zona de la regla. */
+export type EstadoReflexion = 'fuerte' | 'absorbida' | 'fueraDeRango';
+
+export interface LineaReflexion {
+  reflexion: NombreReflexion;
+  canal: 'izq' | 'der';
+  /** El parlante, a la altura de escucha que supone el motor. */
+  desde: Punto3;
+  /** Donde rebota: el punto que calcula `sala.ts` (imagen especular). */
+  punto: Punto3;
+  /** El oído, en el asiento. */
+  hasta: Punto3;
+  estado: EstadoReflexion;
 }
 
 export interface EquipoVisual<F> {
@@ -81,6 +129,21 @@ export interface DisposicionVisualSala3d {
   /** Altura de oído/parlante asumida (`disp.alturaM`) — para plantar los
    * parlantes y el punto dulce a esa altura en Z. */
   alturaEscuchaM: number;
+  /** Giro de cada parlante para la escena (`rotation.y`, con el frente en
+   * +Z local): de dibujo, el motor no tiene directividad. */
+  giro: { izqRad: number; derRad: number };
+  alfombra: Alfombra;
+}
+
+/** La alfombra sobre el piso: rectángulo girado hacia los parlantes. */
+export interface Alfombra {
+  visible: boolean;
+  centro: Punto;
+  /** `rotation.y` de la escena: el fondo de la alfombra (+Z local) apunta al
+   * punto medio de los parlantes. */
+  anguloRad: number;
+  anchoM: number;
+  fondoM: number;
 }
 
 /**
@@ -92,7 +155,7 @@ export interface DisposicionVisualSala3d {
  * (`rackPosicion`/`mesaPosicion`) — ese override es cómo `entrada.ts`
  * aplica un arrastre, mismo criterio que ya usan ahí `calcularDisposicionManual`/
  * `calcularDisposicionAsientoManual` para parlantes/asiento, pero resuelto
- * ACÁ (no en `sala.ts`) porque no es una regla física. `posicionRack`/
+ * AQUÍ (no en `sala.ts`) porque no es una regla física. `posicionRack`/
  * `posicionMesa` ya están validados en `sistemasGuardados.ts` para cuando
  * esto se cablee al sitio real.
  */
@@ -130,6 +193,172 @@ export const MARGEN_RACK_M = MARGEN_MURO_MIN_M + ANCLA_RACK_SEPARACION_M;
 /** Cuánto sobra el mueble de los parlantes más allá del centro de cada uno
  * (ilustrativo, como todo el mobiliario: no es una regla física). */
 const SOBRANTE_MUEBLE_M = 0.25;
+
+// ---- giro de los parlantes ----
+
+/**
+ * `rotation.y` de cada parlante (frente en +Z local): mirando al asiento, o
+ * con `grados` hacia adentro desde el eje de la sala (0° = derechos hacia el
+ * fondo; el izquierdo gira hacia +X y el derecho hacia -X).
+ */
+export function giroParlantesRad(izq: Punto, der: Punto, asiento: Punto, giro: GiroParlantes, grados: number): { izqRad: number; derRad: number } {
+  if (giro === 'fijo') return { izqRad: gradosARadianes(grados), derRad: -gradosARadianes(grados) };
+  return { izqRad: Math.atan2(asiento.x - izq.x, asiento.y - izq.y), derRad: Math.atan2(asiento.x - der.x, asiento.y - der.y) };
+}
+
+/** El ángulo hacia adentro (grados, promedio de los dos) con que los
+ * parlantes miran al asiento: al pasar a «ángulo fijo» no saltan. */
+export function anguloHaciaAsientoGrados(izq: Punto, der: Punto, asiento: Punto): number {
+  const a = giroParlantesRad(izq, der, asiento, 'asiento', 0);
+  return (radianesAGrados(a.izqRad) + radianesAGrados(-a.derRad)) / 2;
+}
+
+/** Bajo esto, el cruce se lee «0,00 m» en pantalla: es la precisión de la
+ * tabla, no un umbral acústico. */
+const TOLERANCIA_CRUCE_M = 0.005;
+
+export interface CruceEjes {
+  /** `delante` = entre los parlantes y el asiento; `noSeCruzan` = paralelos o
+   * abiertos hacia afuera. */
+  tipo: 'enElAsiento' | 'delante' | 'detras' | 'noSeCruzan';
+  /** Del cruce al asiento (0 si no se cruzan). */
+  distanciaM: number;
+}
+
+/** Dónde se cruzan los ejes de los dos parlantes respecto del asiento:
+ * geometría, sin juicio sobre qué conviene. */
+export function cruceEjes(izq: Punto, der: Punto, asiento: Punto, izqRad: number, derRad: number): CruceEjes {
+  const u = { x: Math.sin(izqRad), y: Math.cos(izqRad) };
+  const w = { x: Math.sin(derRad), y: Math.cos(derRad) };
+  const cruz = (a: Punto, b: Punto): number => a.x * b.y - a.y * b.x;
+  const denom = cruz(u, w);
+  if (Math.abs(denom) < 1e-9) return { tipo: 'noSeCruzan', distanciaM: 0 };
+  const r = { x: der.x - izq.x, y: der.y - izq.y };
+  const t = cruz(r, w) / denom;
+  const s = cruz(r, u) / denom;
+  if (t <= 0 || s <= 0) return { tipo: 'noSeCruzan', distanciaM: 0 };
+  const cruce = { x: izq.x + t * u.x, y: izq.y + t * u.y };
+  const distanciaM = Math.hypot(cruce.x - asiento.x, cruce.y - asiento.y);
+  if (distanciaM < TOLERANCIA_CRUCE_M) return { tipo: 'enElAsiento', distanciaM };
+  const medio = { x: (izq.x + der.x) / 2, y: (izq.y + der.y) / 2 };
+  const proyeccion = (cruce.x - asiento.x) * (asiento.x - medio.x) + (cruce.y - asiento.y) * (asiento.y - medio.y);
+  return { tipo: proyeccion < 0 ? 'delante' : 'detras', distanciaM };
+}
+
+// ---- alfombra ----
+
+/** Entre el punto medio de los parlantes y el asiento, como en la maqueta:
+ * casi del ancho de los parlantes y con algo de aire a los costados. Se
+ * oculta si está apagada o si el piso ya es de alfombra. */
+export function alfombraDe(izq: Punto, der: Punto, asiento: Punto, anchoSalaM: number, activa: boolean, piso: MaterialPiso): Alfombra {
+  const medio = { x: (izq.x + der.x) / 2, y: (izq.y + der.y) / 2 };
+  const distancia = Math.hypot(asiento.x - medio.x, asiento.y - medio.y);
+  const separacion = Math.hypot(der.x - izq.x, der.y - izq.y);
+  return {
+    visible: activa && piso !== 'alfombra',
+    centro: { x: (medio.x + asiento.x) / 2, y: (medio.y + asiento.y) / 2 },
+    anguloRad: Math.atan2(medio.x - asiento.x, medio.y - asiento.y),
+    anchoM: Math.min(Math.max(separacion * 0.95, 1.2), anchoSalaM - 0.4),
+    fondoM: Math.min(Math.max(distancia * 0.72, 0.6), 2.6),
+  };
+}
+
+// ---- elementos de cada muro ----
+
+/**
+ * Lo que se dibuja sobre un muro según su elemento. Los que no cubren todo
+ * el muro se centran en el tramo de la sala, no en la zona abierta que
+ * alarga el muro. El ventanal de muro a muro y la cortina sí cubren el muro
+ * entero.
+ */
+export function piezasDeMuro(m: Pick<MuroDescriptor, 'nombre' | 'elemento' | 'a' | 'b'>, sala: Sala, limites: LimitesSala): PiezaMuro[] {
+  const largo = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y);
+  const alto = limites.altoM;
+  const deFrente = m.nombre === 'frontal' || m.nombre === 'posterior';
+  const inicio = deFrente ? -m.a.x : -m.a.y;
+  const fin = inicio + (deFrente ? sala.anchoM : sala.largoM);
+  const tramo = fin - inicio;
+  const centro = (inicio + fin) / 2;
+  const centrada = (tipo: PiezaMuro['tipo'], ancho: number, v0: number, v1: number): PiezaMuro => ({ tipo, u0: centro - ancho / 2, u1: centro + ancho / 2, v0, v1 });
+  const vidrio: PiezaMuro = { tipo: 'vidrioCompleto', u0: 0, u1: largo, v0: 0, v1: alto };
+  switch (m.elemento) {
+    case 'liso':
+      return [];
+    case 'ventana':
+      return [centrada('ventana', Math.min(1.6, 0.45 * tramo), 0.9, Math.min(2.1, alto - 0.3))];
+    case 'ventanalCompleto':
+      return [vidrio];
+    case 'ventanalConCortina': {
+      const ancho = Math.max(0.5, 0.18 * largo);
+      return [vidrio, { tipo: 'cortina', u0: 0.04, u1: 0.04 + ancho, v0: 0.02, v1: alto - 0.06 }, { tipo: 'cortina', u0: largo - 0.04 - ancho, u1: largo - 0.04, v0: 0.02, v1: alto - 0.06 }];
+    }
+    case 'cortina':
+      return [{ tipo: 'cortina', u0: 0.05, u1: largo - 0.05, v0: 0.02, v1: alto - 0.06 }];
+    case 'librero':
+      return [centrada('librero', Math.min(2.4, 0.6 * tramo), 0, Math.min(2.1, alto - 0.25))];
+    case 'panelAcustico': {
+      const n = Math.max(1, Math.min(4, Math.round(tramo / 1.4)));
+      return Array.from({ length: n }, (_, i): PiezaMuro => {
+        const c = inicio + ((i + 0.5) * tramo) / n;
+        return { tipo: 'panel', u0: c - 0.3, u1: c + 0.3, v0: 0.6, v1: Math.min(1.8, alto - 0.2) };
+      });
+    }
+    case 'puerta':
+      return [{ tipo: 'puerta', u0: fin - 1.2, u1: fin - 0.3, v0: 0, v1: Math.min(2.05, alto - 0.1) }];
+    case 'televisorOCuadro': {
+      if (m.nombre === 'frontal') {
+        const ancho = Math.min(1.25, 0.4 * tramo);
+        const h = (ancho * 9) / 16;
+        return [centrada('televisor', ancho, 1.15 - h / 2, 1.15 + h / 2)];
+      }
+      return [centrada('cuadro', Math.min(1, 0.35 * tramo), 1.15, 1.85)];
+    }
+  }
+}
+
+// ---- líneas de reflexión ----
+
+function puntoDeReflexion(d: DisposicionSala, r: NombreReflexion, canal: 'izq' | 'der', altoM: number): Punto3 {
+  const izq = canal === 'izq';
+  const z = d.alturaM;
+  const con = (p: Punto, alto: number): Punto3 => ({ x: p.x, y: p.y, z: alto });
+  switch (r) {
+    case 'frontal':
+      return con(izq ? d.reflexionFrontalIzq : d.reflexionFrontalDer, z);
+    case 'lateral':
+      return con(izq ? d.reflexionIzq : d.reflexionDer, z);
+    case 'trasera':
+      return con(izq ? d.reflexionTraseraIzq : d.reflexionTraseraDer, z);
+    case 'piso':
+      return con(izq ? d.reflexionPisoIzq : d.reflexionPisoDer, 0);
+    case 'techo':
+      return con(izq ? d.reflexionTechoIzq : d.reflexionTechoDer, altoM);
+  }
+}
+
+/** Cómo sale un rebote en la regla del motor (ver `EstadoReflexion`): lo
+ * usan las líneas de la sala y el panel «Ver el sonido». */
+export function estadoReflexion(r: ResultadoFiltroPeine): EstadoReflexion {
+  return r.severidad === 'warn' ? 'fuerte' : r.coeficienteAbsorcion >= FILTRO_PEINE_ALPHA_REFLECTANTE_MAX ? 'absorbida' : 'fueraDeRango';
+}
+
+/** Los rebotes de la regla de reflexiones del motor, para dibujarlos: uno
+ * por resultado de `evaluarFiltroPeine`, en su mismo orden. Los puntos y los
+ * caminos son los de `sala.ts`; no se calcula nada nuevo. */
+export function lineasReflexion(d: DisposicionSala, filtro: readonly ResultadoFiltroPeine[], altoM: number): LineaReflexion[] {
+  return filtro.map((r) => {
+    const parlante = r.canal === 'izq' ? d.parlanteIzq : d.parlanteDer;
+    const estado = estadoReflexion(r);
+    return {
+      reflexion: r.reflexion,
+      canal: r.canal,
+      desde: { x: parlante.x, y: parlante.y, z: d.alturaM },
+      punto: puntoDeReflexion(d, r.reflexion, r.canal, altoM),
+      hasta: { x: d.puntoDulce.x, y: d.puntoDulce.y, z: d.alturaM },
+      estado,
+    };
+  });
+}
 
 export interface EquiposElegidos {
   amplificador: { presente: boolean; forma: FormaAmplificador };
@@ -191,7 +420,7 @@ function construirMuros(
   materiales: { frontal: MaterialMuro; posterior: MaterialMuro; izquierdo: MaterialMuro; derecho: MaterialMuro },
   elementos: { frontal: ElementoMuro; posterior: ElementoMuro; izquierdo: ElementoMuro; derecho: ElementoMuro }
 ): MuroDescriptor[] {
-  return [
+  const muros: Omit<MuroDescriptor, 'piezas'>[] = [
     { nombre: 'frontal', visible: true, material: materiales.frontal, elemento: elementos.frontal, a: { x: limites.x0, y: 0 }, b: { x: limites.x1, y: 0 } },
     {
       nombre: 'posterior',
@@ -218,6 +447,7 @@ function construirMuros(
       b: { x: sala.anchoM, y: limites.y1 },
     },
   ];
+  return muros.map((m) => ({ ...m, piezas: piezasDeMuro(m, sala, limites) }));
 }
 
 export function construirDisposicionVisual(
@@ -238,6 +468,11 @@ export function construirDisposicionVisual(
     techo: MaterialTecho;
     apoyoParlantes: ApoyoParlantes;
     asiento: AsientoTipo;
+    /** Sólo la sala 3D los tiene; sin ellos (`moverDesdeSimple.ts`), con
+     * alfombra y mirando al asiento, como en la etapa 1. */
+    alfombra?: boolean;
+    giroParlantes?: GiroParlantes;
+    giroParlantesGrados?: number;
   },
   parlanteIzqElegido: { presente: boolean; forma: FormaParlante },
   parlanteDerElegido: { presente: boolean; forma: FormaParlante },
@@ -291,6 +526,8 @@ export function construirDisposicionVisual(
     asiento: { tipo: estadoSala.asiento, posicion: disposicion.puntoDulce },
     mesa: { posicion: mesa, visible: mesaVisible(estadoSala.abiertaHacia, estadoSala.tamanoAperturaM) },
     alturaEscuchaM: disposicion.alturaM,
+    giro: giroParlantesRad(izq, der, disposicion.puntoDulce, estadoSala.giroParlantes ?? 'asiento', estadoSala.giroParlantesGrados ?? 0),
+    alfombra: alfombraDe(izq, der, disposicion.puntoDulce, sala.anchoM, estadoSala.alfombra ?? true, estadoSala.piso),
   };
 }
 

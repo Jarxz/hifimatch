@@ -140,6 +140,29 @@ export interface SnapshotAnalisis {
   candadoAbierto: boolean;
 }
 
+/** Lo que sólo mira la sala (medidas y materiales), sin equipos: la sala 3D
+ * lo muestra en «Los números» antes de que haya parlantes y amplificador.
+ * `analizarCompartido` lo usa tal cual, así las dos cifras nunca difieren. */
+export interface AnalisisSala {
+  resReverb: ReturnType<typeof evaluarReverberacion>;
+  techoModosHz: number;
+  resModos: ReturnType<typeof evaluarModos>;
+}
+
+export function analizarSala(sala: Sala, materiales: Materiales): AnalisisSala {
+  // resReverb primero: evaluarModos necesita su frecuencia de Schroeder
+  // como techo dinámico de listado (ver modos.ts, techoModosDesdeSchroeder)
+  // para que la región que "Modos de sala" cubre y la región donde
+  // "Reverberación" empieza a ser válida queden contiguas, sin hueco.
+  const resReverb = evaluarReverberacion(sala, materiales);
+  // resModos sólo depende de las dimensiones. El veredicto de la tarjeta
+  // "Modos de sala" se arma por snapshot (construirSnapshot) porque también
+  // depende de dónde cae el punto dulce (evaluarNuloEscucha).
+  const techoModosHz = techoModosDesdeSchroeder(resReverb.frecuenciaSchroederHz);
+  const resModos = evaluarModos(sala, techoModosHz);
+  return { resReverb, techoModosHz, resModos };
+}
+
 /** La parte del análisis que no depende de dónde están los parlantes. */
 export function analizarCompartido(e: EntradaAnalisis, idioma: Idioma): AnalisisCompartido {
   const { spk, amp, streamer, dac, sala, materiales } = e;
@@ -185,18 +208,8 @@ export function analizarCompartido(e: EntradaAnalisis, idioma: Idioma): Analisis
     derecho: materiales.muroDerecho,
   };
 
-  // resReverb primero: evaluarModos necesita su frecuencia de Schroeder
-  // como techo dinámico de listado (ver modos.ts, techoModosDesdeSchroeder)
-  // para que la región que "Modos de sala" cubre y la región donde
-  // "Reverberación" empieza a ser válida queden contiguas, sin hueco.
-  const resReverb = evaluarReverberacion(sala, materiales);
+  const { resReverb, techoModosHz, resModos } = analizarSala(sala, materiales);
   const mReverb = modeloReverberacion(resReverb, materiales, idioma);
-
-  // resModos sólo depende de las dimensiones. El veredicto de la tarjeta
-  // "Modos de sala" se arma por snapshot (construirSnapshot) porque también
-  // depende de dónde cae el punto dulce (evaluarNuloEscucha).
-  const techoModosHz = techoModosDesdeSchroeder(resReverb.frecuenciaSchroederHz);
-  const resModos = evaluarModos(sala, techoModosHz);
 
   return {
     sala,

@@ -14,7 +14,7 @@
 import type { Idioma } from '../idioma/idioma.ts';
 import { textosDe, guardarIdioma, aplicarCromoEstatico } from '../idioma/idioma.ts';
 import type { DisposicionSala, Punto } from '../../../../packages/engine/src/sala.ts';
-import { evaluarAnguloEscucha } from '../../../../packages/engine/src/colocacion.ts';
+import { evaluarAnguloEscucha, evaluarFiltroPeine } from '../../../../packages/engine/src/colocacion.ts';
 import { peorSeveridad } from '../../../../packages/engine/src/tipos.ts';
 import type { AmplificadorCat, FuenteCat, ParlanteCat } from '../../../../packages/data/src/tipos-catalogo.ts';
 import {
@@ -43,14 +43,15 @@ import { analizarCompartido, construirSnapshot } from '../vista/analisis.ts';
 import type { AnalisisCompartido, SnapshotAnalisis } from '../vista/analisis.ts';
 import { modeloListaResultados, modeloBuscando, modeloEstadoBusqueda, modeloPanelManual } from '../vista/resultadosBusqueda.ts';
 import type { EtiquetaResultado } from '../vista/resultadosBusqueda.ts';
-import { construirDisposicionVisual } from './geometriaSala3d.ts';
-import type { DisposicionVisualSala3d } from './geometriaSala3d.ts';
+import { construirDisposicionVisual, cruceEjes, anguloHaciaAsientoGrados, lineasReflexion } from './geometriaSala3d.ts';
+import type { CruceEjes, DisposicionVisualSala3d, LineaReflexion } from './geometriaSala3d.ts';
 import { iniciarSala3d, soportaWebgl } from './iniciarSala3d.ts';
-import type { CambioEquipos, ControladorSala3d, ExtrasEscena, ObjetivoArrastre, SlotEquipo } from './iniciarSala3d.ts';
+import type { CambioEquipos, ControladorSala3d, CotaEscena, ExtrasEscena, MuroTocado, ObjetivoArrastre, SlotEquipo } from './iniciarSala3d.ts';
 import {
   CLAVE_CONFIGURADOR,
   OPCIONES,
   LIMITES,
+  SUPERFICIES,
   leerConfigurador,
   serializarConfigurador,
   conCambios,
@@ -61,10 +62,33 @@ import {
   materialesDe,
   disposicionDe,
   siguienteTras,
+  conMaterial,
+  conElemento,
+  materialDe,
+  materialEnTodosLosMuros,
+  tratarSuperficie,
+  ladoAbierto,
+  sinPosiciones,
 } from './estadoConfigurador.ts';
-import type { CategoriaEquipo, EstadoConfigurador } from './estadoConfigurador.ts';
-import { modeloChips, modeloSeccionEquipo, modeloSeccionSala, etiquetasAmplificador, fraseResultado, resolverEquipo, textoMedida } from './panelConfigurador.ts';
-import type { Seccion } from './panelConfigurador.ts';
+import type { CategoriaEquipo, EstadoConfigurador, ObjetoMovible, SuperficieSala } from './estadoConfigurador.ts';
+import {
+  modeloChips,
+  modeloSeccionEquipo,
+  modeloSeccionSala,
+  etiquetasAmplificador,
+  fraseResultado,
+  resolverEquipo,
+  textoMedida,
+  textoCruce,
+  esSeccionEquipo,
+} from './panelConfigurador.ts';
+import type { CampoBotones, CampoDeslizador, Seccion } from './panelConfigurador.ts';
+import { esMuro, modeloSeccionMuros } from './panelMuros.ts';
+import { modeloSeccionMedidas } from './panelMedidas.ts';
+import { modeloSeccionSonido, reflexionesPorSuperficie, superficieInicial } from './panelSonido.ts';
+import { modeloSeccionNumeros } from './panelNumeros.ts';
+import { EJES, cotasDe, leerMetros, moverAMedida, posicionDeObjeto } from './medidas.ts';
+import type { EjeMedida } from './medidas.ts';
 
 /** Qué cae en la sala al elegir cada equipo. */
 const SLOTS_DE: Record<CategoriaEquipo, readonly SlotEquipo[]> = {
@@ -77,16 +101,18 @@ const SLOTS_DE: Record<CategoriaEquipo, readonly SlotEquipo[]> = {
 /** Tocar un objeto en la sala abre su sección. */
 const SECCION_DE_OBJETO: Record<ObjetivoArrastre, Seccion> = { parlanteIzq: 'spk', parlanteDer: 'spk', rack: 'amp', asiento: 'sala', mesa: 'sala' };
 
-const CAMPOS_BOTONES = {
+/** Los botones de Mi sala (el material del piso pasó a Muros). */
+const CAMPOS_BOTONES: Record<CampoBotones, readonly string[]> = {
   abiertaHacia: OPCIONES.abiertaHacia,
   apoyoParlantes: OPCIONES.apoyoParlantes,
+  giroParlantes: OPCIONES.giroParlantes,
   asiento: OPCIONES.asiento,
-  piso: OPCIONES.piso,
   lvl: OPCIONES.lvl,
   genero: OPCIONES.genero,
-} as const;
-type CampoBotones = keyof typeof CAMPOS_BOTONES;
-type CampoDeslizador = 'W' | 'L' | 'H' | 'tamanoAperturaM';
+};
+
+/** Lo que tiene cotas y fila en «Medidas» (si se dibuja). */
+const OBJETOS_MEDIDAS: readonly ObjetoMovible[] = ['parlanteIzq', 'parlanteDer', 'asiento', 'rack', 'mesa'];
 
 // «Cómo entran los equipos» (sala3d-especificacion.md).
 const ESPERA_SIGUIENTE_MS = 1500;
@@ -150,6 +176,8 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   const cuerpo = porId('cuerpo');
   const btnLibre = porId<HTMLButtonElement>('btn-libre');
   const btnEjemplo = porId<HTMLButtonElement>('btn-ejemplo');
+  const btnMedidas = porId<HTMLButtonElement>('btn-medidas');
+  const etiquetasCotas = porId('etiquetas-cotas');
   const btnModo = porId<HTMLButtonElement>('btn-modo');
   const btnCentrar = porId<HTMLButtonElement>('btn-centrar');
   const btnIdioma = porId<HTMLButtonElement>('otro-idioma');
@@ -162,6 +190,12 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   let libre = requiereMoverLibre(e);
   let activa: Seccion = e.spk === null ? 'spk' : e.amp === null ? 'amp' : 'sala';
   let arrastrando = false;
+  /** La superficie que muestran Muros y Ver el sonido (la misma en las dos). */
+  let superficie: SuperficieSala = 'izquierdo';
+  /** Cotas en la sala (botón «Medidas»): del objeto elegido o de todos. */
+  let cotasVisibles = false;
+  let cotasTodas = false;
+  let elegido: ObjetoMovible = 'parlanteIzq';
 
   function guardar(): void {
     try {
@@ -229,12 +263,38 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
 
   /** El cable de los parlantes toma el color del resultado: el peor entre
    * potencia y acople eléctrico del veredicto del motor. El triángulo, el de
-   * la regla del ángulo de escucha, que sólo mira la geometría. */
-  function extrasDe(d: DisposicionSala, s: SnapshotAnalisis | null): ExtrasEscena {
+   * la regla del ángulo de escucha, que sólo mira la geometría. Con «Ver el
+   * sonido» abierto, los rebotes de la superficie elegida; con «Medidas»
+   * encendido, las cotas. */
+  function extrasDe(d: DisposicionSala, v: DisposicionVisualSala3d, s: SnapshotAnalisis | null): ExtrasEscena {
     const tonoTriangulo = evaluarAnguloEscucha(d).severidad;
-    if (!s) return { tonoCable: null, tonoTriangulo };
-    const v = s.veredicto;
-    return { tonoCable: v.acopleElectrico === 'sin-datos' ? v.potencia : peorSeveridad(v.potencia, v.acopleElectrico), tonoTriangulo };
+    const base = { tonoTriangulo, reflexiones: reflexionesVisibles(d), cotas: cotasEscena(v) };
+    if (!s) return { tonoCable: null, ...base };
+    const r = s.veredicto;
+    return { tonoCable: r.acopleElectrico === 'sin-datos' ? r.potencia : peorSeveridad(r.potencia, r.acopleElectrico), ...base };
+  }
+
+  /** Los rebotes de la superficie elegida (los dos canales), sólo mientras
+   * «Ver el sonido» está abierto: las líneas son de esa sección. */
+  function reflexionesVisibles(d: DisposicionSala): LineaReflexion[] {
+    if (activa !== 'sonido') return [];
+    const filtro = evaluarFiltroPeine(d, materialesDe(e));
+    const grupo = reflexionesPorSuperficie(filtro).find((g) => g.superficie === superficie);
+    if (!grupo) return [];
+    const lineas = lineasReflexion(d, filtro, e.H);
+    return grupo.indices.map((i) => lineas[i]!);
+  }
+
+  function cotasEscena(v: DisposicionVisualSala3d): CotaEscena[] {
+    if (!cotasVisibles) return [];
+    const objetos = cotasTodas ? OBJETOS_MEDIDAS : [posicionDeObjeto(v, elegido) ? elegido : 'parlanteIzq'];
+    return cotasDe(v, objetos).map((c) => ({ a: c.a, b: c.b, texto: `${num(c.valorM, 2, idioma)} m` }));
+  }
+
+  /** Dónde se cruzan los ejes de los parlantes (Mi sala), con el giro que se
+   * dibuja. */
+  function cruceDe(v: DisposicionVisualSala3d): CruceEjes {
+    return cruceEjes(v.parlanteIzq.posicion, v.parlanteDer.posicion, v.asiento.posicion, v.giro.izqRad, v.giro.derRad);
   }
 
   let fraseActual = '';
@@ -260,18 +320,63 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   function refrescar(cambio?: CambioEquipos): void {
     const d = disposicionDe(e);
     const s = snapshot(d);
-    controlador?.actualizar(visual(d), extrasDe(d, s), cambio);
+    const v = visual(d);
+    controlador?.actualizar(v, extrasDe(d, v, s), cambio);
     controlador?.ponerEtiquetaAngulo(textoAngulo(d));
     pintarFrase(s);
+    programarPanelVivo();
   }
 
   /** Mientras se arrastra: sólo posiciones (barato) y la frase en vivo. */
   function moverEnVivo(): void {
     const d = disposicionDe(e);
     const s = snapshot(d);
-    controlador?.moverEnVivo(visual(d), extrasDe(d, s));
+    const v = visual(d);
+    controlador?.moverEnVivo(v, extrasDe(d, v, s));
     controlador?.ponerEtiquetaAngulo(textoAngulo(d));
     pintarFrase(s);
+    programarPanelVivo();
+  }
+
+  /** Sólo las líneas de la sala (rebotes y cotas), sin reconstruir nada:
+   * cambió la superficie elegida, la sección o las cotas. */
+  function refrescarLineas(): void {
+    const d = disposicionDe(e);
+    const v = visual(d);
+    controlador?.moverEnVivo(v, extrasDe(d, v, snapshot(d)));
+  }
+
+  // Lo que el panel muestra de la disposición sigue a la sala: en Mi sala,
+  // sólo el cruce de los ejes (repintar cortaría un deslizador en uso); en
+  // Medidas, Ver el sonido y Los números, la sección, una vez por cuadro.
+  let panelPendiente = false;
+  function programarPanelVivo(): void {
+    if (panelPendiente) return;
+    panelPendiente = true;
+    requestAnimationFrame(() => {
+      panelPendiente = false;
+      if (activa === 'sala') {
+        const p = document.getElementById('cruce-ejes');
+        if (p) p.textContent = textoCruce(cruceDe(visual(disposicionDe(e))), idioma);
+      } else if (activa === 'medidas' || activa === 'sonido' || activa === 'numeros') {
+        repintarConservando();
+      }
+    });
+  }
+
+  /** Repinta la sección sin perder el foco, el desplazamiento ni los
+   * detalles abiertos de Los números. Sin `forzar`, una medida a medio
+   * escribir no se pisa. */
+  function repintarConservando(forzar = false): void {
+    const foco = document.activeElement as HTMLElement | null;
+    const idFoco = foco && cuerpo.contains(foco) ? foco.id : '';
+    if (!forzar && foco instanceof HTMLInputElement && foco.dataset.objeto && cuerpo.contains(foco)) return;
+    const abiertos = [...cuerpo.querySelectorAll('details')].map((x) => x.open);
+    const desplazamiento = cuerpo.scrollTop;
+    pintarCuerpo();
+    cuerpo.querySelectorAll('details').forEach((x, i) => (x.open = abiertos[i] ?? false));
+    cuerpo.scrollTop = desplazamiento;
+    if (idFoco) document.getElementById(idFoco)?.focus({ preventScroll: true });
   }
 
   let reconstruccionPendiente = false;
@@ -382,21 +487,48 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   }
 
   function pintarCuerpo(): void {
-    if (activa === 'sala') {
-      cuerpo.innerHTML = modeloSeccionSala(e, libre, idioma);
+    if (esSeccionEquipo(activa)) {
+      cuerpo.innerHTML = modeloSeccionEquipo(activa, equipoDe(activa), idioma);
+      void buscar(activa, false);
       return;
     }
-    cuerpo.innerHTML = modeloSeccionEquipo(activa, equipoDe(activa), idioma);
-    void buscar(activa, false);
+    const d = disposicionDe(e);
+    const v = visual(d);
+    switch (activa) {
+      case 'sala':
+        cuerpo.innerHTML = modeloSeccionSala(e, libre, idioma, cruceDe(v));
+        return;
+      case 'muros':
+        cuerpo.innerHTML = modeloSeccionMuros(e, superficie, idioma);
+        return;
+      case 'medidas':
+        // El objeto elegido puede haber dejado de dibujarse (el rack con los
+        // parlantes sobre el mueble, el comedor con la sala cerrada).
+        if (!posicionDeObjeto(v, elegido)) elegido = 'parlanteIzq';
+        cuerpo.innerHTML = modeloSeccionMedidas(v, d, libre, elegido, cotasTodas, idioma);
+        return;
+      case 'sonido':
+        cuerpo.innerHTML = modeloSeccionSonido(e, d, evaluarFiltroPeine(d, materialesDe(e)), superficie, idioma);
+        return;
+      case 'numeros':
+        cuerpo.innerHTML = modeloSeccionNumeros({ sala: salaDe(e), d, materiales: materialesDe(e), lvl: e.lvl, a: analisisCompartido(), s: snapshot(d) }, idioma);
+        return;
+    }
   }
 
   function abrir(s: Seccion, enfocarBuscador = false): void {
+    // Ver el sonido abre en un rebote fuerte, si hay; Medidas enciende las cotas.
+    if (s === 'sonido' && activa !== 'sonido') superficie = superficieInicial(evaluarFiltroPeine(disposicionDe(e), materialesDe(e)), superficie);
+    if (s === 'medidas') cotasVisibles = true;
     activa = s;
     cancelarBusquedaWeb();
     pintarChips();
     pintarCuerpo();
     cuerpo.scrollTop = 0;
     chips.querySelector<HTMLElement>('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    pintarBotones();
+    refrescarLineas();
+    if ((s === 'muros' || s === 'sonido') && esMuro(superficie)) controlador?.mostrarMuro(superficie);
     // El teclado de un teléfono taparía la sala: el foco al buscador, sólo con mouse.
     if (enfocarBuscador && punteroFino.matches) document.getElementById('q')?.focus({ preventScroll: true });
   }
@@ -530,9 +662,10 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
 
   cuerpo.addEventListener('input', (ev) => {
     const el = ev.target as HTMLInputElement;
-    if (el.id === 'q' && activa !== 'sala') {
+    const seccion = activa;
+    if (el.id === 'q' && esSeccionEquipo(seccion)) {
       cancelarBusquedaWeb(); // sigue escribiendo: la espera vuelve a empezar
-      void buscar(activa, false);
+      void buscar(seccion, false);
       return;
     }
     const campo = el.dataset.campo as CampoDeslizador | undefined;
@@ -545,55 +678,184 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     programarReconstruccion();
   });
 
+  /** Escribir una medida en la tabla mueve el objeto (mismo recorte y misma
+   * simetría que arrastrarlo). Un valor que no es una medida vuelve al de antes. */
+  function aplicarMedida(input: HTMLInputElement): void {
+    const objeto = input.dataset.objeto as ObjetoMovible | undefined;
+    const eje = input.dataset.eje as EjeMedida | undefined;
+    if (!objeto || !eje || !OBJETOS_MEDIDAS.includes(objeto) || !EJES.includes(eje)) return;
+    const valor = leerMetros(input.value);
+    elegido = objeto;
+    if (valor !== null) {
+      const nuevo = moverAMedida(e, visual(disposicionDe(e)), objeto, eje, valor, libre);
+      if (nuevo !== e) {
+        e = nuevo;
+        guardar();
+        refrescar();
+      }
+    }
+    refrescarLineas();
+    repintarConservando(true);
+  }
+
   cuerpo.addEventListener('change', (ev) => {
-    if ((ev.target as HTMLInputElement).type === 'range') guardar();
+    const el = ev.target as HTMLInputElement;
+    if (el.type === 'range') guardar();
+    else if (el.dataset.objeto) aplicarMedida(el);
   });
 
   cuerpo.addEventListener('keydown', (ev) => {
-    if (ev.key !== 'Enter' || (ev.target as HTMLElement).id !== 'q' || activa === 'sala') return;
+    if (ev.key !== 'Enter') return;
+    const el = ev.target as HTMLInputElement;
+    if (el.dataset.objeto) {
+      ev.preventDefault();
+      aplicarMedida(el);
+      return;
+    }
+    const seccion = activa;
+    if (el.id !== 'q' || !esSeccionEquipo(seccion)) return;
     ev.preventDefault();
     cancelarBusquedaWeb();
-    void buscar(activa, true);
+    void buscar(seccion, true);
   });
 
-  cuerpo.addEventListener('click', (ev) => {
-    const objetivo = ev.target as HTMLElement;
-    if (activa !== 'sala') {
-      const k = activa;
-      if (objetivo.closest('.buscar-no-esta')) {
-        cancelarBusquedaWeb();
-        void buscar(k, true);
-        return;
-      }
-      const fila = objetivo.closest<HTMLElement>('.resultado-item');
-      if (fila?.dataset.elegirId) {
-        elegir(k, fila.dataset.elegirId);
-        return;
-      }
-      if (objetivo.closest('[data-quitar]')) {
-        quitar(k);
-        return;
-      }
-      if (objetivo.closest('.manual-usar-sin-datos') && manualPendiente && manualPendiente.k === k && (k === 'dac' || k === 'streamer')) {
-        // Streamer y DAC sin datos de salida: el motor no exige ninguno, y la
-        // ficha lo declara (misma salida que la vista simple).
-        const equipo = construirFuenteWeb(k, manualPendiente.marca, manualPendiente.modelo, { salidaV: null, impedanciaSalidaOhm: null }, null);
-        registrarEquipo(equipo);
-        elegir(k, equipo.id);
+  /** Tras repintar la sección, el foco vuelve al botón que se tocó. */
+  function enfocar(selector: string): void {
+    cuerpo.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+  }
+
+  /** Un cambio de material, de lo que hay en un muro o de la alfombra: la sala
+   * se reconstruye y el panel se repinta con el foco en el mismo botón. */
+  function aplicarSala(nuevo: EstadoConfigurador, selector: string): void {
+    if (nuevo !== e) {
+      e = nuevo;
+      guardar();
+      refrescar();
+    }
+    pintarCuerpo();
+    enfocar(selector);
+  }
+
+  /** Los botones de Muros, Medidas, Ver el sonido y Mi sala. */
+  function clicEnSeccion(b: HTMLButtonElement): void {
+    const ds = b.dataset;
+    if (ds.superficie !== undefined) {
+      const s = ds.superficie as SuperficieSala;
+      if (!SUPERFICIES.includes(s)) return;
+      superficie = s;
+      pintarCuerpo();
+      enfocar(`[data-superficie="${s}"]`);
+      refrescarLineas();
+      // Un muro oculto (el que queda entre la cámara y la sala) no se vería: la cámara pasa al otro lado.
+      if (esMuro(s)) controlador?.mostrarMuro(s);
+      return;
+    }
+    if (ds.material !== undefined) {
+      aplicarSala(conMaterial(e, superficie, ds.material), `[data-material="${ds.material}"]`);
+      return;
+    }
+    if (ds.elemento !== undefined) {
+      if (esMuro(superficie)) aplicarSala(conElemento(e, superficie, ds.elemento), `[data-elemento="${ds.elemento}"]`);
+      return;
+    }
+    if (ds.alfombra !== undefined) {
+      aplicarSala(conCambios(e, { alfombra: ds.alfombra === 'si' }), `[data-alfombra="${ds.alfombra}"]`);
+      return;
+    }
+    if (ds.tratar !== undefined) {
+      const s = ds.tratar as SuperficieSala;
+      if (!SUPERFICIES.includes(s)) return;
+      // El botón desaparece al tratar: el foco pasa al chip de esa superficie.
+      aplicarSala(tratarSuperficie(e, s), `[data-superficie="${s}"]`);
+      return;
+    }
+    if (ds.cotas !== undefined) {
+      cotasTodas = ds.cotas === 'todas';
+      cotasVisibles = true;
+      pintarCuerpo();
+      enfocar(`[data-cotas="${ds.cotas}"]`);
+      pintarBotones();
+      refrescarLineas();
+      return;
+    }
+    if (ds.elegir !== undefined) {
+      const objeto = ds.elegir as ObjetoMovible;
+      if (!OBJETOS_MEDIDAS.includes(objeto)) return;
+      elegido = objeto;
+      cotasVisibles = true;
+      pintarCuerpo();
+      enfocar(`[data-elegir="${objeto}"]`);
+      pintarBotones();
+      refrescarLineas();
+      return;
+    }
+    if (ds.accion !== undefined) {
+      switch (ds.accion) {
+        case 'usarVidrio':
+          if (esMuro(superficie)) aplicarSala(conMaterial(e, superficie, 'vidrio'), `[data-material="vidrio"]`);
+          return;
+        case 'usarAbertura': {
+          const lado = ladoAbierto(e);
+          if (lado) aplicarSala(conMaterial(e, lado, 'vacio'), `[data-superficie="${superficie}"]`);
+          return;
+        }
+        case 'materialEnTodos':
+          if (esMuro(superficie)) aplicarSala(materialEnTodosLosMuros(e, materialDe(e, superficie)), '[data-accion="materialEnTodos"]');
+          return;
+        case 'ubicarTodo':
+          // Vuelve a la disposición del motor, con los parlantes en simetría.
+          libre = false;
+          pintarBotones();
+          aplicarSala(sinPosiciones(e), '[data-campo="abiertaHacia"][aria-pressed="true"]');
+          return;
       }
       return;
     }
-    const boton = objetivo.closest<HTMLButtonElement>('button[data-campo][data-valor]');
-    const campo = boton?.dataset.campo as CampoBotones | undefined;
-    const valor = boton?.dataset.valor;
-    if (!boton || !campo || !valor || !(campo in CAMPOS_BOTONES)) return;
-    if (!(CAMPOS_BOTONES[campo] as readonly string[]).includes(valor)) return;
-    e = conOpcion(e, campo, valor);
-    guardar();
-    pintarCuerpo();
+    const campo = ds.campo as CampoBotones | undefined;
+    const valor = ds.valor;
+    if (!campo || !valor || !(campo in CAMPOS_BOTONES) || !CAMPOS_BOTONES[campo].includes(valor)) return;
+    let nuevo = conOpcion(e, campo, valor);
+    if (campo === 'giroParlantes' && valor === 'fijo' && e.giroParlantes !== 'fijo') {
+      // Al fijar el ángulo, los parlantes no saltan: parte del que tenían
+      // mirando al asiento.
+      const v = visual(disposicionDe(e));
+      const grados = Math.round(anguloHaciaAsientoGrados(v.parlanteIzq.posicion, v.parlanteDer.posicion, v.asiento.posicion));
+      const { min, max } = LIMITES.giroParlantesGrados;
+      nuevo = conMedida(nuevo, 'giroParlantesGrados', Math.min(Math.max(grados, min), max));
+    }
     // Repintar la sección pierde el foco: vuelve al mismo botón.
-    cuerpo.querySelector<HTMLButtonElement>(`button[data-campo="${campo}"][data-valor="${valor}"]`)?.focus({ preventScroll: true });
-    refrescar();
+    aplicarSala(nuevo, `button[data-campo="${campo}"][data-valor="${valor}"]`);
+  }
+
+  cuerpo.addEventListener('click', (ev) => {
+    const objetivo = ev.target as HTMLElement;
+    const k = activa;
+    if (!esSeccionEquipo(k)) {
+      const b = objetivo.closest<HTMLButtonElement>('button');
+      if (b && cuerpo.contains(b)) clicEnSeccion(b);
+      return;
+    }
+    if (objetivo.closest('.buscar-no-esta')) {
+      cancelarBusquedaWeb();
+      void buscar(k, true);
+      return;
+    }
+    const fila = objetivo.closest<HTMLElement>('.resultado-item');
+    if (fila?.dataset.elegirId) {
+      elegir(k, fila.dataset.elegirId);
+      return;
+    }
+    if (objetivo.closest('[data-quitar]')) {
+      quitar(k);
+      return;
+    }
+    if (objetivo.closest('.manual-usar-sin-datos') && manualPendiente && manualPendiente.k === k && (k === 'dac' || k === 'streamer')) {
+      // Streamer y DAC sin datos de salida: el motor no exige ninguno, y la
+      // ficha lo declara (misma salida que la vista simple).
+      const equipo = construirFuenteWeb(k, manualPendiente.marca, manualPendiente.modelo, { salidaV: null, impedanciaSalidaOhm: null }, null);
+      registrarEquipo(equipo);
+      elegir(k, equipo.id);
+    }
   });
 
   // Tocar el panel después de elegir: la sección no cambia sola.
@@ -605,6 +867,7 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
 
   function pintarBotones(): void {
     btnLibre.setAttribute('aria-pressed', String(libre));
+    btnMedidas.setAttribute('aria-pressed', String(cotasVisibles));
     // El botón de modo dice a qué vista lleva (ficha `sala3d`).
     btnModo.textContent = controlador?.modo() === 'planta' ? t.sala3d.botonVer3d : t.sala3d.botonPlanta;
   }
@@ -620,7 +883,13 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
       }
     }
     pintarBotones();
-    if (activa === 'sala') pintarCuerpo();
+    // Lo que se puede mover (y escribir en Medidas) depende del modo.
+    if (activa === 'sala' || activa === 'medidas') repintarConservando(true);
+  });
+  btnMedidas.addEventListener('click', () => {
+    cotasVisibles = !cotasVisibles;
+    pintarBotones();
+    refrescarLineas();
   });
   btnEjemplo.addEventListener('click', iniciarEjemplo);
   btnModo.addEventListener('click', () => {
@@ -650,13 +919,16 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
 
   const d0 = disposicionDe(e);
   const s0 = snapshot(d0);
+  const v0 = visual(d0);
   if (soportaWebgl()) {
-    controlador = iniciarSala3d({ vista, canvas, etiquetaAngulo }, visual(d0), extrasDe(d0, s0), {
+    controlador = iniciarSala3d({ vista, canvas, etiquetaAngulo, etiquetasCotas }, v0, extrasDe(d0, v0, s0), {
       onArrastrar(objetivo: ObjetivoArrastre, punto: Punto) {
         const nuevo = moverObjeto(e, objetivo, punto, libre);
         // Modo normal: el rack y la mesa no se mueven.
         if (nuevo === e) return;
         e = nuevo;
+        // Lo que se arrastra pasa a ser el objeto de las cotas de Medidas.
+        elegido = objetivo;
         arrastrando = true;
         moverEnVivo();
       },
@@ -669,7 +941,26 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
         if (activa === 'amp') void buscar('amp', false);
       },
       onTocar(objetivo: ObjetivoArrastre) {
+        // En Medidas, tocar un objeto lo elige para las cotas y la tabla.
+        if (activa === 'medidas') {
+          elegido = objetivo;
+          cotasVisibles = true;
+          pintarBotones();
+          repintarConservando(true);
+          refrescarLineas();
+          return;
+        }
         abrir(SECCION_DE_OBJETO[objetivo]);
+      },
+      onTocarSuperficie(muro: MuroTocado) {
+        superficie = muro;
+        // En Ver el sonido, tocar un muro muestra sus rebotes; si no, abre Muros.
+        if (activa === 'sonido') {
+          pintarCuerpo();
+          refrescarLineas();
+          return;
+        }
+        abrir('muros');
       },
       onInteraccion: interrumpir,
     });
