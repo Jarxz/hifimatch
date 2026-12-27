@@ -1192,10 +1192,19 @@ function peorEntre<T extends { verdictoClase: ClaseVerdicto }>(items: Array<T | 
  * Mismo criterio de siempre: reusar la redacción ya hecha, nunca
  * inventar una nueva.
  */
-export function tituloYSubtextoVeredicto(v: ResultadoVeredicto, idioma: Idioma): { tituloHtml: string; subtextoHtml: string } {
+export type GrupoVeredicto = 'potencia' | 'acopleElectrico' | 'sala';
+
+/** `nombres`: cómo se nombra cada grupo dentro de la frase. Por defecto, como
+ * las tarjetas de la vista simple («Potencia», «Sala»); la sala 3D, que no
+ * tiene esas tarjetas, los nombra en palabras («la potencia», «la sala»). */
+export function tituloYSubtextoVeredicto(
+  v: ResultadoVeredicto,
+  idioma: Idioma,
+  nombres?: Readonly<Record<GrupoVeredicto, string>>
+): { tituloHtml: string; subtextoHtml: string } {
   const t = textosDe(idioma).motor.veredicto;
 
-  const nombreGrupo: Record<'potencia' | 'acopleElectrico' | 'sala', string> = {
+  const nombreGrupo: Readonly<Record<GrupoVeredicto, string>> = nombres ?? {
     potencia: t.nombrePotencia,
     acopleElectrico: t.nombreAcople,
     sala: t.nombreSala,

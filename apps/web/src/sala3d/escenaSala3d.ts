@@ -1,534 +1,960 @@
 /**
- * Construye la escena Three.js a partir de una `DisposicionVisualSala3d`
- * (ver `geometriaSala3d.ts`, puro) — único archivo de `sala3d/` que importa
- * `three`, mismo principio que `ar/escenaThree.ts` para AR. A diferencia de
- * AR (wireframe honesto, sin fingir opacidad: se superpone a una cámara
- * real), esta escena es fotorrealista a propósito — el dueño ya eligió ese
- * estilo (sala3d-especificacion.md): no hay cámara real que esta geometría
- * pueda contradecir.
+ * Construye la escena Three.js de la sala a partir de una
+ * `DisposicionVisualSala3d` (geometriaSala3d.ts, puro). Junto con
+ * `iniciarSala3d.ts`, es el único archivo de `sala3d/` que importa `three`
+ * (ADR-011: nunca alcanzable desde `main.ts`).
  *
- * Formas genéricas por categoría, nunca réplicas de un modelo real ni datos
- * físicos (spec, "Equipos en 3D") — tamaños y colores son ilustrativos. El
- * tamaño del parlante reusa a propósito los mismos valores que ya declara
- * `vista/plano.ts` (duplicados, no extraídos a un helper compartido — mismo
- * criterio chico que ya aplica `ar/geometriaAr.ts` con su propia lista
- * duplicada de `plano.ts`).
+ * Aspecto: «una maqueta de arquitectura fotografiada de noche, cálida y
+ * realista» (sala3d-especificacion.md, «Estilo gráfico»), con
+ * `sala3d-prototipo.html` como piso de calidad: texturas dibujadas a escala
+ * real (una tabla o un listón miden lo mismo en un muro de 3 m que en uno de
+ * 6 m), bordes redondeados, sombra de contacto bajo cada objeto, muros que se
+ * ocultan solos cuando quedan entre la cámara y la sala.
  *
- * Reconstrucción completa en cada cambio de sala/equipo (`construirEscenaSala3d`
- * + `dispose()` de la anterior) — pero durante un arrastre (parlante izq/der,
- * asiento, rack, mesa) se usa en cambio `moverEquipos` en cada pointermove,
- * que sólo toca `.position`/`.rotation` de los objetos ya construidos, sin
- * tocar geometría/material/textura: una reconstrucción completa 60+ veces
- * por segundo sería demasiado cara (ver `posicionarMovibles`/`RefsMovibles`
- * más abajo). La reconstrucción completa corre una sola vez, al soltar.
+ * Formas genéricas por tipo, nunca réplicas de un modelo ni logos: tamaños y
+ * colores son ilustrativos, no datos de producto (ficha `sala3d`).
+ *
+ * Reconstrucción completa en cada cambio de sala o equipo
+ * (`construirEscenaSala3d` + `dispose()` de la anterior). Durante un
+ * arrastre, `moverEquipos` sólo cambia posiciones y rehace las líneas
+ * (triángulo y cables), sin texturas nuevas.
  */
 import * as THREE from 'three';
-import type { DisposicionVisualSala3d, MuroDescriptor, LimitesSala } from './geometriaSala3d.ts';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { DisposicionVisualSala3d, LimitesSala } from './geometriaSala3d.ts';
+import { ANCLA_RACK_SEPARACION_M } from './geometriaSala3d.ts';
 import type { MaterialMuro, MaterialPiso } from '../../../../packages/engine/src/reverberacion.ts';
 import type { FormaParlante, FormaAmplificador, FormaFuente } from '../../../../packages/data/src/forma.ts';
-import type { AsientoTipo } from '../estado.ts';
+import type { ApoyoParlantes, AsientoTipo } from '../estado.ts';
 
-/** Mismo dorado que ya declara `ar/escenaThree.ts` para geometría/reflexiones
- * — deliberadamente distinto del acento de interfaz `#c9a26d` (CLAUDE.md).
- * Silueta de un cupo de equipo sin elegir ("Lugar vacío", spec). */
-const COLOR_FANTASMA = 0xc7ad7c;
-const OPACIDAD_FANTASMA = 0.5;
+export type SlotEquipo = 'parlanteIzq' | 'parlanteDer' | 'amplificador' | 'streamer' | 'dac';
+export const SLOTS: readonly SlotEquipo[] = ['parlanteIzq', 'parlanteDer', 'amplificador', 'streamer', 'dac'];
+export type ObjetivoArrastre = 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'rack' | 'mesa';
+/** Severidad del resultado para colorear el cable ampli→parlantes (verde,
+ * ámbar o rojo suave); `null` = todavía no hay resultado (gris). */
+export type TonoResultado = 'ok' | 'warn' | 'alert' | null;
 
-/** Tamaño ilustrativo del parlante de atril — mismos valores que
- * `ANCHO_PARLANTE_M`/`PROFUNDIDAD_PARLANTE_M`/`ALTO_PARLANTE_M` en
- * `vista/plano.ts` (duplicado a propósito, ver cabecera del archivo). */
-const PARLANTE_ATRIL_ANCHO_M = 0.2;
-const PARLANTE_ATRIL_PROFUNDIDAD_M = 0.25;
-const PARLANTE_ATRIL_ALTO_M = 0.34;
-const PARLANTE_COLUMNA_ANCHO_M = 0.24;
-const PARLANTE_COLUMNA_PROFUNDIDAD_M = 0.32;
-const PARLANTE_COLUMNA_ALTO_M = 1.0;
-/** Altura del mueble cuando `apoyoParlantes==='mueble'` — el parlante de
- * atril se planta encima en vez de sobre un pie propio. Ilustrativo. */
-const ALTO_MUEBLE_M = 0.45;
-
-const AMPLI_ANCHO_M = 0.42;
-const AMPLI_PROFUNDIDAD_M = 0.33;
-const AMPLI_ALTO_TUBOS_M = 0.16;
-const AMPLI_ALTO_SOLIDO_M = 0.13;
-const FUENTE_ANCHO_M = 0.42;
-const FUENTE_ANCHO_COMPACTO_M = 0.22;
-const FUENTE_PROFUNDIDAD_M = 0.28;
-const FUENTE_ALTO_M = 0.07;
-
-/** Mesa genérica ("comedor", spec) — mobiliario, nunca dato de producto. */
-const MESA_ANCHO_M = 1.2;
-const MESA_PROFUNDIDAD_M = 0.7;
-const MESA_ALTO_M = 0.75;
-const MESA_TAPA_GROSOR_M = 0.04;
-const MESA_PATA_LADO_M = 0.05;
-
-function srgb(hex: number): THREE.Color {
-  return new THREE.Color(hex).convertSRGBToLinear();
+export interface ExtrasEscena {
+  /** Peor de potencia y acople eléctrico del veredicto del motor. */
+  tonoCable: TonoResultado;
+  /** Severidad de `evaluarAnguloEscucha` (motor) para el triángulo. */
+  tonoTriangulo: 'ok' | 'warn';
 }
 
-function caja(anchoM: number, altoM: number, profundidadM: number, material: THREE.Material): THREE.Mesh {
-  const malla = new THREE.Mesh(new THREE.BoxGeometry(anchoM, altoM, profundidadM), material);
-  malla.castShadow = true;
-  malla.receiveShadow = true;
-  return malla;
-}
+/** Arena de la interfaz (sala3d-especificacion.md, «Reglas que no cambian»):
+ * siluetas de los lugares vacíos. */
+const ARENA = 0xc9a26d;
+const TONO: Record<'ok' | 'warn' | 'alert' | 'nulo', number> = { ok: 0x9fcfae, warn: 0xe6c07a, alert: 0xec9a86, nulo: 0x8d8f8d };
 
-function fantasma(anchoM: number, altoM: number, profundidadM: number): THREE.Object3D {
-  const grupo = new THREE.Group();
-  const bordes = new THREE.LineSegments(
-    new THREE.EdgesGeometry(new THREE.BoxGeometry(anchoM, altoM, profundidadM)),
-    new THREE.LineBasicMaterial({ color: srgb(COLOR_FANTASMA), transparent: true, opacity: OPACIDAD_FANTASMA })
-  );
-  grupo.add(bordes);
-  return grupo;
-}
+// ---- medidas ilustrativas (m) ----
+const GROSOR_MURO_M = 0.08;
+const PARLANTE_ATRIL = { ancho: 0.2, alto: 0.35, fondo: 0.28 };
+const PARLANTE_COLUMNA = { ancho: 0.24, alto: 1.0, fondo: 0.32 };
+const ALTO_ATRIL_M = 0.645;
+const RACK = { ancho: 1.05, fondo: 0.4, repisas: [0.05, 0.22, 0.42], grosor: 0.025 };
+/** Cubierta del mueble de los parlantes: mismas repisas que el rack, así los
+ * parlantes y el amplificador se apoyan a la misma altura. */
+const ALTO_MUEBLE_M = RACK.repisas[2]! + RACK.grosor / 2;
+const RACK_ALTO_SUPERIOR_M = RACK.repisas[2]! + RACK.grosor / 2;
+const RACK_ALTO_MEDIO_M = RACK.repisas[1]! + RACK.grosor / 2;
+/** Lado de la mesa cuadrada; con sus sillas ocupa 2 × `MARGEN_MESA_M`. */
+const MESA_LADO_M = 0.8;
+/** Altura desde la que cae un equipo al elegirlo (spec, «Cómo entran»). */
+export const ALTURA_CAIDA_M = 0.8;
 
-// ---------------------------------------------------------------------
-// Texturas procedurales por material — canvas 2D, sin assets externos
-// (misma técnica que usaba sala3d-prototipo.html, reescrita para los
-// materiales reales del motor: MaterialMuro/MaterialPiso, no la lista
-// inventada del prototipo).
-// ---------------------------------------------------------------------
+// ---- texturas (cache del módulo: se comparten entre reconstrucciones) ----
+const cacheTexturas = new Map<string, THREE.CanvasTexture>();
 
-const TAMANO_CANVAS_TEXTURA = 256;
-
-function lienzo(): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+function texturaCanvas(clave: string, lado: number, pintar: (ctx: CanvasRenderingContext2D, lado: number, azar: () => number) => void): THREE.CanvasTexture {
+  const previa = cacheTexturas.get(clave);
+  if (previa) return previa;
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = TAMANO_CANVAS_TEXTURA;
+  canvas.width = canvas.height = lado;
   const ctx = canvas.getContext('2d')!;
-  return { canvas, ctx };
+  // Azar con semilla fija: la misma textura en cada carga (capturas comparables).
+  let s = 1234567;
+  const azar = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  pintar(ctx, lado, azar);
+  const t = new THREE.CanvasTexture(canvas);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  cacheTexturas.set(clave, t);
+  return t;
 }
 
-function moteado(ctx: CanvasRenderingContext2D, n: number, alfa: number): void {
+function moteado(ctx: CanvasRenderingContext2D, lado: number, azar: () => number, n: number, alfa: number, tam: [number, number]): void {
   for (let i = 0; i < n; i++) {
-    ctx.fillStyle = i % 2 === 0 ? `rgba(255,255,255,${alfa})` : `rgba(0,0,0,${alfa})`;
-    const z = 1 + Math.random() * 3;
-    ctx.fillRect(Math.random() * TAMANO_CANVAS_TEXTURA, Math.random() * TAMANO_CANVAS_TEXTURA, z, z);
+    ctx.fillStyle = i % 2 ? `rgba(255,255,255,${alfa})` : `rgba(0,0,0,${alfa})`;
+    const z = tam[0] + azar() * (tam[1] - tam[0]);
+    ctx.fillRect(azar() * lado, azar() * lado, z, z);
   }
 }
 
-function texturaDesde(pintar: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
-  const { canvas, ctx } = lienzo();
-  pintar(ctx);
-  const textura = new THREE.CanvasTexture(canvas);
-  textura.wrapS = textura.wrapT = THREE.RepeatWrapping;
-  textura.colorSpace = THREE.SRGBColorSpace;
-  textura.anisotropy = 4;
-  return textura;
+/** Una textura y el tamaño real (m) que cubre: de ahí sale la repetición. */
+interface TexturaEscalada {
+  tex: THREE.CanvasTexture;
+  ladoM: number;
 }
 
-const PINTORES_MURO: Record<Exclude<MaterialMuro, 'vacio'>, (ctx: CanvasRenderingContext2D) => void> = {
-  hormigon: (ctx) => {
-    ctx.fillStyle = '#76777a';
-    ctx.fillRect(0, 0, TAMANO_CANVAS_TEXTURA, TAMANO_CANVAS_TEXTURA);
-    moteado(ctx, 900, 0.05);
-  },
-  vidrio: (ctx) => {
-    ctx.fillStyle = '#6f8ea0';
-    ctx.fillRect(0, 0, TAMANO_CANVAS_TEXTURA, TAMANO_CANVAS_TEXTURA);
-  },
-  madera: (ctx) => {
-    for (let i = 0; i < 8; i++) {
-      const franja = TAMANO_CANVAS_TEXTURA / 8;
-      ctx.fillStyle = `hsl(27 32% ${30 + ((i * 7) % 5) * 2}%)`;
-      ctx.fillRect(i * franja, 0, franja - 2, TAMANO_CANVAS_TEXTURA);
-    }
-  },
-  yesoCarton: (ctx) => {
-    ctx.fillStyle = '#8b857b';
-    ctx.fillRect(0, 0, TAMANO_CANVAS_TEXTURA, TAMANO_CANVAS_TEXTURA);
-    moteado(ctx, 200, 0.02);
-  },
-  panelAcustico: (ctx) => {
-    ctx.fillStyle = '#4a5255';
-    ctx.fillRect(0, 0, TAMANO_CANVAS_TEXTURA, TAMANO_CANVAS_TEXTURA);
-    for (let y = 8; y < TAMANO_CANVAS_TEXTURA; y += 16) for (let x = 8; x < TAMANO_CANVAS_TEXTURA; x += 16) {
-      ctx.fillStyle = 'rgba(0,0,0,.18)';
-      ctx.beginPath();
-      ctx.arc(x, y, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  },
-};
-
-const PINTORES_PISO: Record<MaterialPiso, (ctx: CanvasRenderingContext2D) => void> = {
-  hormigon: PINTORES_MURO.hormigon,
-  maderaLaminado: PINTORES_MURO.madera,
-  porcelanato: (ctx) => {
-    ctx.fillStyle = '#8a867c';
-    ctx.fillRect(0, 0, TAMANO_CANVAS_TEXTURA, TAMANO_CANVAS_TEXTURA);
-    ctx.strokeStyle = 'rgba(0,0,0,.15)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i <= 2; i++) {
-      ctx.beginPath();
-      ctx.moveTo((i * TAMANO_CANVAS_TEXTURA) / 2, 0);
-      ctx.lineTo((i * TAMANO_CANVAS_TEXTURA) / 2, TAMANO_CANVAS_TEXTURA);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, (i * TAMANO_CANVAS_TEXTURA) / 2);
-      ctx.lineTo(TAMANO_CANVAS_TEXTURA, (i * TAMANO_CANVAS_TEXTURA) / 2);
-      ctx.stroke();
-    }
-  },
-  alfombra: (ctx) => {
-    ctx.fillStyle = '#716a60';
-    ctx.fillRect(0, 0, TAMANO_CANVAS_TEXTURA, TAMANO_CANVAS_TEXTURA);
-    moteado(ctx, 2200, 0.08);
-  },
-};
-
-/** Caché de texturas dentro de UNA construcción de escena — varios muros
- * suelen compartir el mismo material (el default es yesoCarton en los 4):
- * evita generar el mismo canvas varias veces. Se libera entero junto con el
- * resto de la escena (cada textura la referencia un único material, de esta
- * única escena). */
-function crearCacheTexturas(): { muro(m: Exclude<MaterialMuro, 'vacio'>): THREE.CanvasTexture; piso(m: MaterialPiso): THREE.CanvasTexture } {
-  const cache = new Map<string, THREE.CanvasTexture>();
-  return {
-    muro(m) {
-      const clave = `muro:${m}`;
-      let t = cache.get(clave);
-      if (!t) {
-        t = texturaDesde(PINTORES_MURO[m]);
-        cache.set(clave, t);
-      }
-      return t;
-    },
-    piso(m) {
-      const clave = `piso:${m}`;
-      let t = cache.get(clave);
-      if (!t) {
-        t = texturaDesde(PINTORES_PISO[m]);
-        cache.set(clave, t);
-      }
-      return t;
-    },
-  };
-}
-
-// ---------------------------------------------------------------------
-// Equipos — geometría procedural por `forma`, nunca por modelo real.
-// ---------------------------------------------------------------------
-
-function construirParlante(forma: FormaParlante, estaFantasma: boolean): THREE.Object3D {
-  const [anchoM, altoM, profundidadM] = forma === 'columna' ? [PARLANTE_COLUMNA_ANCHO_M, PARLANTE_COLUMNA_ALTO_M, PARLANTE_COLUMNA_PROFUNDIDAD_M] : [PARLANTE_ATRIL_ANCHO_M, PARLANTE_ATRIL_ALTO_M, PARLANTE_ATRIL_PROFUNDIDAD_M];
-  if (estaFantasma) return fantasma(anchoM, altoM, profundidadM);
-  const material = new THREE.MeshStandardMaterial({ color: srgb(0x201a16), roughness: 0.6 });
-  const cabinete = caja(anchoM, altoM, profundidadM, material);
-  const grupo = new THREE.Group();
-  grupo.add(cabinete);
-  const bafle = new THREE.MeshStandardMaterial({ color: srgb(0x0d0d0e), roughness: 0.5, metalness: 0.3 });
-  const woofer = new THREE.Mesh(new THREE.CylinderGeometry(anchoM * 0.32, anchoM * 0.32, 0.01, 24), bafle);
-  woofer.rotation.x = Math.PI / 2;
-  woofer.position.set(0, -altoM * 0.12, profundidadM / 2 + 0.006);
-  grupo.add(woofer);
-  const tweeter = new THREE.Mesh(new THREE.CylinderGeometry(anchoM * 0.14, anchoM * 0.14, 0.01, 20), bafle);
-  tweeter.rotation.x = Math.PI / 2;
-  tweeter.position.set(0, altoM * 0.3, profundidadM / 2 + 0.006);
-  grupo.add(tweeter);
-  return grupo;
-}
-
-function construirAmplificador(forma: FormaAmplificador, estaFantasma: boolean): THREE.Object3D {
-  const altoM = forma === 'tubos' ? AMPLI_ALTO_TUBOS_M : AMPLI_ALTO_SOLIDO_M;
-  if (estaFantasma) return fantasma(AMPLI_ANCHO_M, altoM, AMPLI_PROFUNDIDAD_M);
-  const grupo = new THREE.Group();
-  const cuerpo = new THREE.MeshStandardMaterial({ color: srgb(forma === 'tubos' ? 0x201f21 : 0x3a3b3c), roughness: 0.45, metalness: 0.55 });
-  grupo.add(caja(AMPLI_ANCHO_M, altoM, AMPLI_PROFUNDIDAD_M, cuerpo));
-  if (forma === 'tubos') {
-    const vidrioTubo = new THREE.MeshStandardMaterial({ color: srgb(0xffc98a), emissive: srgb(0xff8a2b), emissiveIntensity: 0.5, transparent: true, opacity: 0.75, roughness: 0.2 });
-    for (const x of [-0.14, -0.05, 0.05, 0.14]) {
-      const tubo = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, altoM * 0.8, 12), vidrioTubo);
-      tubo.position.set(x, altoM * 0.5 + altoM * 0.4, -AMPLI_PROFUNDIDAD_M * 0.22);
-      grupo.add(tubo);
-    }
+function texturaPiso(m: MaterialPiso): TexturaEscalada {
+  switch (m) {
+    case 'maderaLaminado':
+      // Tablas de 15 cm × 1,2 m, tonos variados y veta suave.
+      return {
+        ladoM: 2.4,
+        tex: texturaCanvas('piso-madera', 1024, (c, L, azar) => {
+          c.fillStyle = '#4a3220';
+          c.fillRect(0, 0, L, L);
+          const anchoTabla = L / 16;
+          for (let i = 0; i < 16; i++) {
+            const desfase = (i % 3) * (L / 6) + azar() * 40;
+            for (let j = -1; j < 2; j++) {
+              const y0 = j * (L / 2) + desfase;
+              c.fillStyle = `hsl(${25 + azar() * 7} ${30 + azar() * 10}% ${29 + azar() * 11}%)`;
+              c.fillRect(i * anchoTabla + 1, y0 + 1, anchoTabla - 2, L / 2 - 2);
+              c.strokeStyle = 'rgba(30,18,10,0.16)';
+              c.lineWidth = 1;
+              for (let k = 0; k < 7; k++) {
+                const x = i * anchoTabla + 5 + azar() * (anchoTabla - 10);
+                c.beginPath();
+                c.moveTo(x, y0 + 4);
+                c.bezierCurveTo(x + 3, y0 + L / 6, x - 3, y0 + L / 3, x + 1, y0 + L / 2 - 4);
+                c.stroke();
+              }
+            }
+          }
+          moteado(c, L, azar, 3000, 0.025, [1, 2]);
+        }),
+      };
+    case 'alfombra':
+      return {
+        ladoM: 1,
+        tex: texturaCanvas('piso-alfombra', 512, (c, L, azar) => {
+          c.fillStyle = '#8a837a';
+          c.fillRect(0, 0, L, L);
+          moteado(c, L, azar, 26000, 0.07, [1, 2.5]);
+        }),
+      };
+    case 'porcelanato':
+      // Baldosas de 60 cm con junta de 3 mm.
+      return {
+        ladoM: 1.2,
+        tex: texturaCanvas('piso-ceramica', 512, (c, L, azar) => {
+          c.fillStyle = '#6f6b64';
+          c.fillRect(0, 0, L, L);
+          for (let i = 0; i < 2; i++) {
+            for (let j = 0; j < 2; j++) {
+              c.fillStyle = `hsl(36 7% ${62 + azar() * 4}%)`;
+              c.fillRect(i * (L / 2) + 1.5, j * (L / 2) + 1.5, L / 2 - 3, L / 2 - 3);
+            }
+          }
+          moteado(c, L, azar, 4000, 0.03, [1, 2]);
+        }),
+      };
+    case 'hormigon':
+    default:
+      return {
+        ladoM: 2,
+        tex: texturaCanvas('piso-hormigon', 512, (c, L, azar) => {
+          c.fillStyle = '#7a7b7d';
+          c.fillRect(0, 0, L, L);
+          moteado(c, L, azar, 5000, 0.04, [2, 6]);
+        }),
+      };
   }
-  return grupo;
 }
 
-function construirFuente(forma: FormaFuente, estaFantasma: boolean): THREE.Object3D {
-  const anchoM = forma === 'ancho' ? FUENTE_ANCHO_M : FUENTE_ANCHO_COMPACTO_M;
-  if (estaFantasma) return fantasma(anchoM, FUENTE_ALTO_M, FUENTE_PROFUNDIDAD_M);
-  const material = new THREE.MeshStandardMaterial({ color: srgb(0x9a9b98), roughness: 0.4, metalness: 0.5 });
-  const grupo = new THREE.Group();
-  grupo.add(caja(anchoM, FUENTE_ALTO_M, FUENTE_PROFUNDIDAD_M, material));
-  const pantalla = new THREE.Mesh(new THREE.PlaneGeometry(anchoM * 0.22, FUENTE_ALTO_M * 0.35), new THREE.MeshBasicMaterial({ color: srgb(0x7fb8ff) }));
-  pantalla.position.set(-anchoM * 0.3, FUENTE_ALTO_M / 2 + 0.001, FUENTE_PROFUNDIDAD_M / 2 - 0.01);
-  grupo.add(pantalla);
-  return grupo;
+function texturaMuro(m: Exclude<MaterialMuro, 'vacio' | 'vidrio'>): TexturaEscalada {
+  switch (m) {
+    case 'madera':
+      // Listones de 7,8 cm con separación oscura.
+      return {
+        ladoM: 1.25,
+        tex: texturaCanvas('muro-madera', 512, (c, L, azar) => {
+          for (let i = 0; i < 16; i++) {
+            c.fillStyle = '#1d1510';
+            c.fillRect(i * 32, 0, 32, L);
+            c.fillStyle = `hsl(26 36% ${31 + azar() * 7}%)`;
+            c.fillRect(i * 32 + 3, 0, 26, L);
+          }
+          moteado(c, L, azar, 2000, 0.03, [1, 2]);
+        }),
+      };
+    case 'hormigon':
+      // Paños de encofrado de 1,2 m con sus cuatro pasadores.
+      return {
+        ladoM: 1.2,
+        tex: texturaCanvas('muro-hormigon', 512, (c, L, azar) => {
+          c.fillStyle = '#86878a';
+          c.fillRect(0, 0, L, L);
+          moteado(c, L, azar, 3200, 0.035, [2, 6]);
+          c.strokeStyle = 'rgba(0,0,0,0.22)';
+          c.lineWidth = 3;
+          c.strokeRect(0, 0, L, L);
+          for (const a of [64, 448]) {
+            for (const b of [64, 448]) {
+              c.beginPath();
+              c.arc(a, b, 7, 0, Math.PI * 2);
+              c.fillStyle = 'rgba(0,0,0,0.32)';
+              c.fill();
+            }
+          }
+        }),
+      };
+    case 'panelAcustico':
+      return {
+        ladoM: 1.2,
+        tex: texturaCanvas('muro-panel', 512, (c, L, azar) => {
+          c.fillStyle = '#4f575b';
+          c.fillRect(0, 0, L, L);
+          moteado(c, L, azar, 20000, 0.05, [1, 2]);
+          c.fillStyle = 'rgba(0,0,0,0.35)';
+          c.fillRect(0, 0, 4, L);
+          c.fillRect(L / 2 - 2, 0, 4, L);
+        }),
+      };
+    case 'yesoCarton':
+    default:
+      return {
+        ladoM: 2,
+        tex: texturaCanvas('muro-yeso', 512, (c, L, azar) => {
+          c.fillStyle = '#ece8e1';
+          c.fillRect(0, 0, L, L);
+          moteado(c, L, azar, 2600, 0.018, [2, 5]);
+        }),
+      };
+  }
 }
 
-function construirAsiento(tipo: AsientoTipo): THREE.Object3D {
-  const tela = new THREE.MeshStandardMaterial({ color: srgb(0x3a3a40), roughness: 0.95 });
-  const grupo = new THREE.Group();
-  if (tipo === 'sofa') {
-    grupo.add(caja(1.9, 0.28, 0.85, tela));
-    const respaldo = caja(1.9, 0.5, 0.18, tela);
-    respaldo.position.set(0, 0.52, -0.33);
-    grupo.add(respaldo);
+function texturaVeta(): THREE.CanvasTexture {
+  return texturaCanvas('veta', 256, (c, L, azar) => {
+    c.fillStyle = '#ffffff';
+    c.fillRect(0, 0, L, L);
+    c.strokeStyle = 'rgba(60,35,20,0.18)';
+    for (let k = 0; k < 40; k++) {
+      const y = azar() * L;
+      c.lineWidth = 0.5 + azar() * 1.5;
+      c.beginPath();
+      c.moveTo(0, y);
+      c.bezierCurveTo(L / 3, y + (azar() - 0.5) * 10, (2 * L) / 3, y + (azar() - 0.5) * 10, L, y);
+      c.stroke();
+    }
+  });
+}
+
+function texturaSombra(): THREE.CanvasTexture {
+  return texturaCanvas('sombra', 128, (c, L) => {
+    const g = c.createRadialGradient(L / 2, L / 2, 0, L / 2, L / 2, L / 2);
+    g.addColorStop(0, 'rgba(0,0,0,0.62)');
+    g.addColorStop(0.55, 'rgba(0,0,0,0.3)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g;
+    c.fillRect(0, 0, L, L);
+  });
+}
+
+/** Libera las texturas compartidas. Sólo al cerrar la escena entera. */
+export function liberarTexturasSala3d(): void {
+  for (const t of cacheTexturas.values()) t.dispose();
+  cacheTexturas.clear();
+}
+
+// ---- primitivas ----
+
+function mat(color: number, o: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.75, ...o });
+}
+
+function sombreada<T extends THREE.Mesh>(m: T, proyecta = true): T {
+  m.castShadow = proyecta;
+  m.receiveShadow = true;
+  return m;
+}
+
+function cajaR(ancho: number, alto: number, fondo: number, material: THREE.Material, radio = 0.008): THREE.Mesh {
+  const r = Math.min(radio, ancho / 2 - 0.0005, alto / 2 - 0.0005, fondo / 2 - 0.0005);
+  return sombreada(new THREE.Mesh(r > 0.001 ? new RoundedBoxGeometry(ancho, alto, fondo, 3, r) : new THREE.BoxGeometry(ancho, alto, fondo), material));
+}
+
+function cilindro(radio: number, alto: number, material: THREE.Material, radioArriba = radio, segmentos = 32): THREE.Mesh {
+  return sombreada(new THREE.Mesh(new THREE.CylinderGeometry(radioArriba, radio, alto, segmentos), material));
+}
+
+function en<T extends THREE.Object3D>(o: T, x: number, y: number, z: number): T {
+  o.position.set(x, y, z);
+  return o;
+}
+
+/** Silueta de un lugar vacío: líneas arena y un relleno apenas visible. */
+function silueta(ancho: number, alto: number, fondo: number): THREE.Group {
+  const g = new THREE.Group();
+  const caja = new THREE.BoxGeometry(ancho, alto, fondo);
+  const lineas = new THREE.LineSegments(new THREE.EdgesGeometry(caja), new THREE.LineBasicMaterial({ color: ARENA, transparent: true, opacity: 0.8 }));
+  const relleno = new THREE.Mesh(caja, new THREE.MeshBasicMaterial({ color: ARENA, transparent: true, opacity: 0.07, depthWrite: false }));
+  // La animación de entrada desvanece la silueta desde su opacidad de reposo.
+  (lineas.material as THREE.Material).userData.opacidadBase = 0.8;
+  (relleno.material as THREE.Material).userData.opacidadBase = 0.07;
+  g.add(en(lineas, 0, alto / 2, 0), en(relleno, 0, alto / 2, 0));
+  return g;
+}
+
+/** Holgura total (mitad por lado) del volumen de toque de un parlante. */
+const HOLGURA_TOQUE_M = 0.16;
+
+/** Caja que no se dibuja (`material.visible = false`) pero que el Raycaster sí
+ * toca: el gabinete y el atril son finos en pantalla — en un teléfono, unos
+ * pocos píxeles — y así el parlante se toma también por su contorno. */
+function volumenToque(ancho: number, alto: number, fondo: number): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(ancho, alto, fondo), new THREE.MeshBasicMaterial({ visible: false }));
+  m.position.y = alto / 2;
+  return m;
+}
+
+function sombraContacto(ancho: number, fondo: number): THREE.Mesh {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(ancho * 1.6, fondo * 1.6),
+    new THREE.MeshBasicMaterial({ map: texturaSombra(), transparent: true, depthWrite: false, opacity: 1, polygonOffset: true, polygonOffsetFactor: -2 })
+  );
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.003;
+  m.renderOrder = 1;
+  return m;
+}
+
+// ---- parlantes ----
+
+/** Cono cóncavo con suspensión, aro metálico y tapa: mira hacia +Z. */
+function woofer(radio: number): THREE.Group {
+  const g = new THREE.Group();
+  const prof = radio * 0.32;
+  const perfil: THREE.Vector2[] = [];
+  for (let i = 0; i <= 10; i++) {
+    const k = i / 10;
+    perfil.push(new THREE.Vector2(radio * (0.3 + 0.58 * k), -prof * Math.pow(1 - k, 1.6)));
+  }
+  const cono = new THREE.Mesh(new THREE.LatheGeometry(perfil, 40), mat(0x1c1d1f, { roughness: 0.62, side: THREE.DoubleSide }));
+  cono.rotation.x = Math.PI / 2;
+  g.add(cono);
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(radio * 0.93, radio * 0.06, 10, 40), mat(0x151617, { roughness: 0.85 })));
+  const aro = new THREE.Mesh(new THREE.RingGeometry(radio, radio * 1.15, 40), mat(0x5a5d60, { metalness: 0.75, roughness: 0.35 }));
+  aro.position.z = 0.002;
+  g.add(aro);
+  const tapa = new THREE.Mesh(new THREE.SphereGeometry(radio * 0.3, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat(0x2a2b2d, { metalness: 0.3, roughness: 0.4 }));
+  tapa.rotation.x = Math.PI / 2;
+  tapa.scale.y = 0.45;
+  tapa.position.z = -prof;
+  g.add(tapa);
+  return g;
+}
+
+function tweeter(radio: number): THREE.Group {
+  const g = new THREE.Group();
+  const placa = new THREE.Mesh(new THREE.RingGeometry(radio * 1.05, radio * 2.1, 36), mat(0x3a3c3e, { metalness: 0.7, roughness: 0.35 }));
+  placa.position.z = 0.002;
+  g.add(placa);
+  const domo = new THREE.Mesh(new THREE.SphereGeometry(radio, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat(0xc4c8cc, { metalness: 0.8, roughness: 0.22 }));
+  domo.rotation.x = Math.PI / 2;
+  domo.scale.y = 0.75;
+  g.add(domo);
+  return g;
+}
+
+function madera(color: number, rugosidad = 0.48): THREE.MeshStandardMaterial {
+  return mat(color, { map: texturaVeta(), roughness: rugosidad });
+}
+
+/** El parlante entero (gabinete, conos y atril o tacos), apoyado en y=0,
+ * con el frente hacia +Z. */
+function construirParlante(forma: FormaParlante, apoyo: ApoyoParlantes): THREE.Group {
+  const g = new THREE.Group();
+  const metal = mat(0x2b2d2f, { metalness: 0.55, roughness: 0.42 });
+  const gabinete = madera(0x7a5236);
+  if (forma === 'columna') {
+    const { ancho, alto, fondo } = PARLANTE_COLUMNA;
+    g.add(en(cajaR(ancho + 0.08, 0.03, fondo + 0.08, metal, 0.006), 0, 0.015, 0));
+    g.add(en(cajaR(ancho, alto, fondo, gabinete, 0.014), 0, 0.03 + alto / 2, 0));
+    const frente = fondo / 2 + 0.001;
+    g.add(en(tweeter(0.014), 0, 0.96, frente));
+    g.add(en(woofer(0.055), 0, 0.83, frente));
+    g.add(en(woofer(0.075), 0, 0.63, frente));
+    g.add(en(woofer(0.075), 0, 0.43, frente));
+    return g;
+  }
+  const { ancho, alto, fondo } = PARLANTE_ATRIL;
+  let base: number;
+  if (apoyo === 'mueble') {
+    base = ALTO_MUEBLE_M + 0.02;
+    for (const [x, z] of [[-0.07, -0.09], [0.07, -0.09], [-0.07, 0.09], [0.07, 0.09]] as const) {
+      g.add(en(cilindro(0.018, 0.02, metal), x, ALTO_MUEBLE_M + 0.01, z));
+    }
   } else {
-    grupo.add(caja(0.72, 0.3, 0.7, tela));
-    const respaldo = caja(0.72, 0.55, 0.16, tela);
-    respaldo.position.set(0, 0.55, -0.27);
-    grupo.add(respaldo);
+    base = ALTO_ATRIL_M;
+    g.add(en(cajaR(0.3, 0.025, 0.34, metal, 0.006), 0, 0.0125, 0));
+    g.add(en(cajaR(0.07, 0.6, 0.09, metal, 0.01), 0, 0.325, 0));
+    g.add(en(cajaR(0.2, 0.02, 0.24, metal, 0.005), 0, 0.635, 0));
   }
-  return grupo;
+  g.add(en(cajaR(ancho, alto, fondo, gabinete, 0.012), 0, base + alto / 2, 0));
+  const frente = fondo / 2 + 0.001;
+  g.add(en(tweeter(0.013), 0, base + alto - 0.075, frente));
+  g.add(en(woofer(0.068), 0, base + alto * 0.38, frente));
+  return g;
 }
 
-function construirMueble(anchoM: number): THREE.Object3D {
-  const material = new THREE.MeshStandardMaterial({ color: srgb(0x241a12), roughness: 0.55 });
-  return caja(anchoM, ALTO_MUEBLE_M, 0.42, material);
+function alturaParlante(forma: FormaParlante, apoyo: ApoyoParlantes): number {
+  if (forma === 'columna') return PARLANTE_COLUMNA.alto + 0.03;
+  return (apoyo === 'mueble' ? ALTO_MUEBLE_M + 0.02 : ALTO_ATRIL_M) + PARLANTE_ATRIL.alto;
 }
 
-function construirMesa(): THREE.Object3D {
-  const madera = new THREE.MeshStandardMaterial({ color: srgb(0x3a2a1c), roughness: 0.5 });
-  const grupo = new THREE.Group();
-  const tapa = caja(MESA_ANCHO_M, MESA_TAPA_GROSOR_M, MESA_PROFUNDIDAD_M, madera);
-  tapa.position.y = MESA_ALTO_M - MESA_TAPA_GROSOR_M / 2;
-  grupo.add(tapa);
-  const altoPataM = MESA_ALTO_M - MESA_TAPA_GROSOR_M;
-  for (const signoX of [-1, 1]) {
-    for (const signoZ of [-1, 1]) {
-      const pata = caja(MESA_PATA_LADO_M, altoPataM, MESA_PATA_LADO_M, madera);
-      pata.position.set(signoX * (MESA_ANCHO_M / 2 - MESA_PATA_LADO_M), altoPataM / 2, signoZ * (MESA_PROFUNDIDAD_M / 2 - MESA_PATA_LADO_M));
-      grupo.add(pata);
+// ---- electrónica (apoyada en y=0, frente hacia +Z) ----
+
+interface Electronica {
+  g: THREE.Group;
+  emisivos: THREE.MeshStandardMaterial[];
+  luz: THREE.PointLight | null;
+  medidas: [number, number, number];
+}
+
+/** Material que se «enciende»: `userData.intensidadObjetivo` es su brillo
+ * final (la animación de encendido parte de cero y llega ahí). */
+function emisivo(color: number, emision: number, objetivo: number, o: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  const m = mat(color, { emissive: emision, emissiveIntensity: objetivo, ...o });
+  m.userData.intensidadObjetivo = objetivo;
+  return m;
+}
+
+function construirAmplificador(forma: FormaAmplificador): Electronica {
+  const g = new THREE.Group();
+  if (forma === 'tubos') {
+    g.add(en(cajaR(0.42, 0.09, 0.32, mat(0x26282a, { metalness: 0.6, roughness: 0.38 }), 0.008), 0, 0.045, 0));
+    const negro = mat(0x1b1d1e, { metalness: 0.35, roughness: 0.45 });
+    g.add(en(cajaR(0.11, 0.11, 0.1, negro, 0.01), -0.12, 0.145, -0.09));
+    g.add(en(cajaR(0.11, 0.11, 0.1, negro, 0.01), 0.12, 0.145, -0.09));
+    const vidrio = new THREE.MeshStandardMaterial({ color: 0xdfe8ec, transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.1, depthWrite: false });
+    const brasa = emisivo(0x3a2412, 0xff8a2b, 1.6, { roughness: 0.4 });
+    for (const x of [-0.15, -0.05, 0.05, 0.15]) {
+      g.add(en(cilindro(0.008, 0.06, brasa, 0.008, 12), x, 0.13, 0.05));
+      const tubo = cilindro(0.021, 0.1, vidrio, 0.021, 24);
+      tubo.castShadow = false;
+      g.add(en(tubo, x, 0.14, 0.05));
+      g.add(en(new THREE.Mesh(new THREE.SphereGeometry(0.021, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), vidrio), x, 0.19, 0.05));
     }
+    const laton = mat(0xc9a26d, { metalness: 0.85, roughness: 0.3 });
+    for (const x of [-0.13, 0.13]) {
+      const perilla = cilindro(0.018, 0.022, laton);
+      perilla.rotation.x = Math.PI / 2;
+      g.add(en(perilla, x, 0.045, 0.171));
+    }
+    // El ámbar de los tubos ilumina apenas el rack (spec, «Equipos»).
+    const luz = new THREE.PointLight(0xff9a45, 0.9, 1.6, 2);
+    luz.userData.intensidadObjetivo = 0.9;
+    g.add(en(luz, 0, 0.22, 0.08));
+    return { g, emisivos: [brasa], luz, medidas: [0.43, 0.2, 0.33] };
   }
-  return grupo;
-}
-
-/** Referencias a los objetos que `posicionarMovibles` reposiciona —
- * agrupadas en una interfaz porque el arrastre de esta sesión sumó el rack
- * (3 piezas) y la mesa a lo que ya eran parlante izq/der, asiento y mueble:
- * un objeto evita una función con demasiados parámetros posicionales. */
-interface RefsMovibles {
-  parlanteIzq: THREE.Object3D;
-  parlanteDer: THREE.Object3D;
-  asiento: THREE.Object3D;
-  mueble: THREE.Object3D | null;
-  amplificador: THREE.Object3D;
-  streamer: THREE.Object3D;
-  dac: THREE.Object3D;
-  mesa: THREE.Object3D;
-}
-
-/**
- * Posiciona parlante izq/der, asiento, mueble, rack (amplificador/streamer/
- * DAC) y mesa — la ÚNICA función que fija estas posiciones/rotaciones,
- * usada tanto en la construcción inicial como en `moverEquipos` (arrastre):
- * un solo lugar para la fórmula de "mirar hacia" evita que una futura
- * corrección del signo (ver trampas en sala3d.md) quede aplicada en un
- * sitio y no en el otro. No reconstruye geometría/ancho del mueble (eso
- * sólo se decide en la construcción completa) — ver cabecera del archivo
- * sobre por qué una reconstrucción completa en cada frame de un gesto de
- * arrastre sería cara.
- */
-function posicionarMovibles(refs: RefsMovibles, v: Pick<DisposicionVisualSala3d, 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'apoyoParlantes' | 'amplificador' | 'streamer' | 'dac' | 'mesa'>): void {
-  const alturaParlanteM = v.apoyoParlantes === 'mueble' ? ALTO_MUEBLE_M : 0;
-  refs.parlanteIzq.position.set(v.parlanteIzq.posicion.x, alturaParlanteM, v.parlanteIzq.posicion.y);
-  refs.parlanteDer.position.set(v.parlanteDer.posicion.x, alturaParlanteM, v.parlanteDer.posicion.y);
-  if (refs.mueble) {
-    refs.mueble.position.set((v.parlanteIzq.posicion.x + v.parlanteDer.posicion.x) / 2, ALTO_MUEBLE_M / 2, (v.parlanteIzq.posicion.y + v.parlanteDer.posicion.y) / 2);
+  g.add(en(cajaR(0.43, 0.12, 0.33, mat(0x2d2f31, { metalness: 0.6, roughness: 0.4 }), 0.008), 0, 0.06, -0.006));
+  const aluminio = mat(0xb7babd, { metalness: 0.9, roughness: 0.3 });
+  g.add(en(cajaR(0.43, 0.12, 0.012, aluminio, 0.004), 0, 0.06, 0.165));
+  for (const x of [-0.15, 0.15]) {
+    const perilla = cilindro(0.026, 0.022, mat(0x9a9da0, { metalness: 0.9, roughness: 0.28 }));
+    perilla.rotation.x = Math.PI / 2;
+    g.add(en(perilla, x, 0.06, 0.181));
   }
-  refs.asiento.position.set(v.asiento.posicion.x, 0, v.asiento.posicion.y);
-  const mirarA = { x: (v.parlanteIzq.posicion.x + v.parlanteDer.posicion.x) / 2, y: (v.parlanteIzq.posicion.y + v.parlanteDer.posicion.y) / 2 };
-  refs.asiento.rotation.y = Math.atan2(mirarA.x - v.asiento.posicion.x, mirarA.y - v.asiento.posicion.y);
-  refs.amplificador.position.set(v.amplificador.posicion.x, 0, v.amplificador.posicion.y);
-  refs.streamer.position.set(v.streamer.posicion.x, 0, v.streamer.posicion.y);
-  refs.dac.position.set(v.dac.posicion.x, 0, v.dac.posicion.y);
-  refs.mesa.position.set(v.mesa.posicion.x, 0, v.mesa.posicion.y);
+  const pantalla = emisivo(0x0d1418, 0x9fd4ff, 1.3, { roughness: 0.2 });
+  g.add(en(new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.028, 0.003), pantalla), 0, 0.066, 0.172));
+  return { g, emisivos: [pantalla], luz: null, medidas: [0.43, 0.13, 0.34] };
 }
 
-// ---------------------------------------------------------------------
-// Sala — muros, piso, techo.
-// ---------------------------------------------------------------------
-
-function construirMuroMesh(m: MuroDescriptor, altoM: number, cache: ReturnType<typeof crearCacheTexturas>): THREE.Mesh | null {
-  if (!m.visible || m.material === 'vacio') return null;
-  const largoM = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y);
-  const textura = cache.muro(m.material);
-  const material = new THREE.MeshStandardMaterial({ map: textura, roughness: 0.85 });
-  const malla = caja(largoM, altoM, 0.05, material);
-  malla.position.set((m.a.x + m.b.x) / 2, altoM / 2, (m.a.y + m.b.y) / 2);
-  // El eje local largo de la caja (el primer argumento de BoxGeometry, acá
-  // `largoM`) nace alineado con +X mundo cuando rotation.y=0 — y
-  // rotation.y positivo gira +X hacia -Z (convención de three.js), nunca
-  // hacia +Z. Verificado con three.js real (Vector3.applyAxisAngle) antes
-  // de este fix: la fórmula sin el signo dejaba los muros frontal/
-  // posterior de canto (casi invisibles) y los laterales cruzando media
-  // sala en vez de correr a lo largo de ella.
-  malla.rotation.y = Math.atan2(-(m.b.y - m.a.y), m.b.x - m.a.x);
-  textura.repeat.set(largoM / 1.2, altoM / 1.2);
-  return malla;
+function construirFuente(forma: FormaFuente): Electronica {
+  const g = new THREE.Group();
+  const ancho = forma === 'compacto' ? 0.17 : 0.42;
+  const alto = forma === 'compacto' ? 0.055 : 0.065;
+  const fondo = forma === 'compacto' ? 0.13 : 0.28;
+  g.add(en(cajaR(ancho, alto, fondo, mat(0x9ea1a4, { metalness: 0.75, roughness: 0.34 }), 0.006), 0, alto / 2 + 0.006, 0));
+  for (const lado of [-1, 1]) g.add(en(cilindro(0.012, 0.006, mat(0x1b1c1d)), (ancho / 2 - 0.03) * lado, 0.003, 0));
+  const leds = [emisivo(0x0f2418, 0x70d0a0, 2.2), emisivo(0x0d1a2a, 0x7fb8ff, 2.2)];
+  [0, 1, 2].forEach((i) => {
+    g.add(en(new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, 0.003), leds[i === 0 ? 1 : 0]!), -ancho * 0.3 + i * 0.022, alto / 2 + 0.006, fondo / 2 + 0.002));
+  });
+  return { g, emisivos: leds, luz: null, medidas: [ancho, alto + 0.006, fondo] };
 }
 
-function construirPisoMesh(limites: LimitesSala, material: MaterialPiso, cache: ReturnType<typeof crearCacheTexturas>): THREE.Mesh {
-  const anchoM = limites.x1 - limites.x0;
-  const largoM = limites.y1 - limites.y0;
-  const textura = cache.piso(material);
-  const malla = caja(anchoM, 0.04, largoM, new THREE.MeshStandardMaterial({ map: textura, roughness: 0.7 }));
-  malla.position.set((limites.x0 + limites.x1) / 2, -0.02, (limites.y0 + limites.y1) / 2);
-  textura.repeat.set(anchoM / 1.3, largoM / 1.3);
-  return malla;
+// ---- muebles ----
+
+function construirRack(): THREE.Group {
+  const g = new THREE.Group();
+  const m = madera(0x4a2e1c, 0.55);
+  for (const y of RACK.repisas) g.add(en(cajaR(RACK.ancho, RACK.grosor, RACK.fondo, m, 0.005), 0, y, 0));
+  for (const x of [-(RACK.ancho / 2 - 0.015), RACK.ancho / 2 - 0.015]) g.add(en(cajaR(0.03, 0.44, RACK.fondo, m, 0.005), x, 0.22, 0));
+  return g;
+}
+
+/** Mueble abierto de los parlantes, con las repisas del rack: los parlantes
+ * encima, en los extremos, y el amplificador, el streamer y el DAC en él
+ * (como en la maqueta: un solo mueble, nunca dos que se atraviesen). */
+function construirMueble(anchoM: number): THREE.Group {
+  const g = new THREE.Group();
+  const m = madera(0x5a3a24, 0.55);
+  for (const y of RACK.repisas) g.add(en(cajaR(anchoM, RACK.grosor, RACK.fondo, m, 0.005), 0, y, 0));
+  for (const x of [-(anchoM / 2 - 0.015), anchoM / 2 - 0.015]) g.add(en(cajaR(0.03, 0.44, RACK.fondo, m, 0.005), x, 0.22, 0));
+  g.add(en(cajaR(anchoM - 0.03, 0.42, 0.012, m, 0.003), 0, 0.22, -RACK.fondo / 2 + 0.006));
+  return g;
+}
+
+/** Asiento con el frente hacia +Z (el respaldo atrás, en -Z). */
+function construirAsiento(tipo: AsientoTipo): THREE.Group {
+  const g = new THREE.Group();
+  const patas = mat(0x3a2416, { roughness: 0.6 });
+  if (tipo === 'sofa') {
+    const tela = mat(0x5f5b55, { roughness: 1 });
+    const cojin = mat(0x6a665f, { roughness: 1 });
+    g.add(en(cajaR(2.0, 0.24, 0.88, tela, 0.05), 0, 0.2, 0));
+    g.add(en(cajaR(2.0, 0.46, 0.2, tela, 0.07), 0, 0.53, -0.34));
+    for (const x of [-0.91, 0.91]) g.add(en(cajaR(0.18, 0.42, 0.88, tela, 0.07), x, 0.33, 0));
+    for (const x of [-0.55, 0, 0.55]) {
+      g.add(en(cajaR(0.53, 0.12, 0.62, cojin, 0.05), x, 0.38, 0.06));
+      g.add(en(cajaR(0.51, 0.34, 0.14, cojin, 0.06), x, 0.62, -0.19));
+    }
+    for (const [x, z] of [[-0.9, -0.36], [0.9, -0.36], [-0.9, 0.36], [0.9, 0.36]] as const) g.add(en(cilindro(0.02, 0.08, patas), x, 0.04, z));
+    return g;
+  }
+  const tela = mat(0x7a756c, { roughness: 0.95 });
+  g.add(en(cajaR(0.76, 0.22, 0.72, tela, 0.05), 0, 0.25, 0));
+  g.add(en(cajaR(0.54, 0.1, 0.56, mat(0x837e74, { roughness: 0.95 }), 0.04), 0, 0.4, 0.04));
+  g.add(en(cajaR(0.76, 0.5, 0.16, tela, 0.06), 0, 0.58, -0.3));
+  for (const x of [-0.32, 0.32]) g.add(en(cajaR(0.12, 0.34, 0.72, tela, 0.05), x, 0.4, 0));
+  for (const [x, z] of [[-0.32, -0.28], [0.32, -0.28], [-0.32, 0.3], [0.32, 0.3]] as const) g.add(en(cilindro(0.02, 0.14, patas), x, 0.07, z));
+  return g;
+}
+
+function construirMesa(): THREE.Group {
+  const g = new THREE.Group();
+  const m = madera(0x5b3a25, 0.5);
+  const lado = MESA_LADO_M;
+  g.add(en(cajaR(lado, 0.04, lado, m, 0.008), 0, 0.74, 0));
+  for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) g.add(en(cajaR(0.05, 0.72, 0.05, m, 0.006), x * (lado / 2 - 0.06), 0.36, z * (lado / 2 - 0.06)));
+  const silla = mat(0x4e4a45, { roughness: 0.8 });
+  for (const angulo of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const s = new THREE.Group();
+    s.add(en(cajaR(0.4, 0.04, 0.4, silla, 0.01), 0, 0.45, 0));
+    s.add(en(cajaR(0.4, 0.42, 0.04, silla, 0.01), 0, 0.68, 0.18));
+    for (const [x, z] of [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]] as const) s.add(en(cajaR(0.03, 0.44, 0.03, silla, 0.004), x, 0.22, z));
+    s.position.set(Math.sin(angulo) * (lado / 2 + 0.12), 0, Math.cos(angulo) * (lado / 2 + 0.12));
+    s.rotation.y = angulo;
+    g.add(s);
+  }
+  return g;
+}
+
+// ---- la escena ----
+
+export interface SlotEscena {
+  /** En el punto de apoyo del equipo; los parlantes rotan hacia el asiento. */
+  raiz: THREE.Group;
+  /** El equipo real: lo que se anima al entrar (cae) o salir (sube). */
+  contenido: THREE.Group;
+  fantasma: THREE.Group;
+  sombra: THREE.Mesh;
+  emisivos: THREE.MeshStandardMaterial[];
+  luz: THREE.PointLight | null;
+  presente: boolean;
+  /** Altura del centro del equipo sobre su apoyo (para la cámara). */
+  altoM: number;
+}
+
+interface MuroEscena {
+  objeto: THREE.Object3D;
+  /** La cámara está del lado de afuera de este muro. */
+  afuera: (camara: THREE.Vector3) => boolean;
+}
+
+export interface PuntosEtiqueta {
+  ancho: THREE.Vector3;
+  fondo: THREE.Vector3;
+  alto: THREE.Vector3;
+  angulo: THREE.Vector3;
 }
 
 export interface EscenaSala3d {
   grupo: THREE.Group;
-  /** Reposiciona parlante izq/der, asiento (más el mueble, si existe), rack
-   * (amplificador/streamer/DAC) y mesa SIN reconstruir geometría/
-   * materiales/texturas — para cada pointermove de un arrastre, donde una
-   * reconstrucción completa sería demasiado cara (ver cabecera del
-   * archivo). No cambia el ancho del mueble ni nada que dependa de qué
-   * equipo está elegido: sólo posición/rotación. */
-  moverEquipos(v: Pick<DisposicionVisualSala3d, 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'apoyoParlantes' | 'amplificador' | 'streamer' | 'dac' | 'mesa'>): void;
-  /** Libera toda geometría/material/textura de esta escena — llamar antes
-   * de construir la siguiente (ver cabecera: reconstrucción completa). */
+  limites: LimitesSala;
+  slots: Record<SlotEquipo, SlotEscena>;
+  cables: THREE.Mesh[];
+  etiquetas: PuntosEtiqueta;
+  /** Punto del mundo al que mira la cámara al enfocar un equipo. */
+  focoDe(slot: SlotEquipo): THREE.Vector3;
+  moverEquipos(v: DisposicionVisualSala3d, extras: ExtrasEscena): void;
+  /** Oculta los muros que quedan entre la cámara y la sala (spec, «Cámara»). */
+  ocultarMurosCercanos(camara: THREE.Vector3, planta: boolean): void;
+  /** Saca el contenido de un slot del grafo (para animar su salida) sin
+   * liberarlo: quien lo pide lo libera después con `liberarObjeto`. */
+  extraerContenido(slot: SlotEquipo): THREE.Group | null;
   dispose(): void;
 }
 
-function equipoDeSlot<F>(slot: { presente: boolean; forma: F; posicion: { x: number; y: number } }, construir: (forma: F, fantasma: boolean) => THREE.Object3D, zM: number): THREE.Object3D {
-  const objeto = construir(slot.forma, !slot.presente);
-  objeto.position.set(slot.posicion.x, zM, slot.posicion.y);
-  return objeto;
+/** Libera geometrías y materiales de un objeto (no las texturas del cache). */
+export function liberarObjeto(o: THREE.Object3D): void {
+  const materiales = new Set<THREE.Material>();
+  o.traverse((n) => {
+    const m = n as THREE.Mesh;
+    if (m.geometry) m.geometry.dispose();
+    const mm = m.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mm)) mm.forEach((x) => materiales.add(x));
+    else if (mm) materiales.add(mm);
+  });
+  materiales.forEach((m) => m.dispose());
 }
 
-export function construirEscenaSala3d(v: DisposicionVisualSala3d): EscenaSala3d {
+function etiquetar(o: THREE.Object3D, objetivo: ObjetivoArrastre): void {
+  o.traverse((n) => (n.userData.arrastrable = objetivo));
+}
+
+export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: ExtrasEscena): EscenaSala3d {
   const grupo = new THREE.Group();
-  const cache = crearCacheTexturas();
+  const { limites } = v;
+  const anchoTotal = limites.x1 - limites.x0;
+  const fondoTotal = limites.y1 - limites.y0;
+  const cx = (limites.x0 + limites.x1) / 2;
+  const cz = (limites.y0 + limites.y1) / 2;
+  const t = GROSOR_MURO_M;
+  const texturasPropias: THREE.Texture[] = [];
 
-  const luzAmbiente = new THREE.HemisphereLight(srgb(0xfff1de), srgb(0x2a2622), 0.9);
-  grupo.add(luzAmbiente);
+  // Piso: losa con la cara de arriba texturada a escala real.
+  const piso = texturaPiso(v.piso);
+  const texPiso = piso.tex.clone();
+  texPiso.repeat.set((anchoTotal + 2 * t) / piso.ladoM, (fondoTotal + 2 * t) / piso.ladoM);
+  texturasPropias.push(texPiso);
+  const caraPiso = mat(0xffffff, { map: texPiso, roughness: v.piso === 'maderaLaminado' ? 0.55 : v.piso === 'porcelanato' ? 0.35 : 0.9 });
+  const bordePiso = mat(0x1d1a17, { roughness: 0.9 });
+  const losa = new THREE.Mesh(new THREE.BoxGeometry(anchoTotal + 2 * t, 0.08, fondoTotal + 2 * t), [bordePiso, bordePiso, caraPiso, bordePiso, bordePiso, bordePiso]);
+  losa.receiveShadow = true;
+  losa.position.set(cx, -0.04, cz);
+  grupo.add(losa);
 
-  const centroXLuz = (v.limites.x0 + v.limites.x1) / 2;
-  const centroYLuz = (v.limites.y0 + v.limites.y1) / 2;
-  const radioSala = Math.max(v.limites.x1 - v.limites.x0, v.limites.y1 - v.limites.y0);
-  const luzPrincipal = new THREE.DirectionalLight(srgb(0xffe2bd), 1.1);
-  // Centrada sobre la sala (antes dependía de la posición del asiento,
-  // arbitraria para una luz) y con inclinación suave — una inclinación
-  // marcada se veía bien en "Ver 3D" pero en "Planta" (cenital estricta)
-  // se leía como una sombra dura partiendo el piso al medio.
-  luzPrincipal.position.set(centroXLuz + radioSala * 0.18, v.limites.altoM * 2.4, centroYLuz - radioSala * 0.18);
-  luzPrincipal.target.position.set(centroXLuz, 0, centroYLuz);
-  grupo.add(luzPrincipal.target);
-  luzPrincipal.castShadow = true;
-  luzPrincipal.shadow.mapSize.set(1024, 1024);
-  const medioSombra = radioSala * 0.75;
-  luzPrincipal.shadow.camera.left = -medioSombra;
-  luzPrincipal.shadow.camera.right = medioSombra;
-  luzPrincipal.shadow.camera.top = medioSombra;
-  luzPrincipal.shadow.camera.bottom = -medioSombra;
-  luzPrincipal.shadow.camera.near = 0.5;
-  luzPrincipal.shadow.camera.far = v.limites.altoM * 2.4 + radioSala * 2;
-  grupo.add(luzPrincipal);
-
-  grupo.add(construirPisoMesh(v.limites, v.piso, cache));
+  // Muros.
+  const muros: MuroEscena[] = [];
   for (const m of v.muros) {
-    const malla = construirMuroMesh(m, v.limites.altoM, cache);
-    if (malla) grupo.add(malla);
-  }
-  // Sin malla de techo a propósito: la cámara "Planta" mira derecho hacia
-  // abajo desde arriba de la sala (ver `encuadrarCamara`) — un techo sólido
-  // taparía esa vista entera. `v.techo` queda sin usar en esta escena por
-  // ahora; AR sí puede dibujarlo porque sus líneas de alambre no ocluyen.
-
-  // zM=0 provisorio: posicionarMovibles() fija la posición/altura real de
-  // todos ahora mismo, antes del primer render — es la única función que
-  // decide dónde quedan (ver su comentario).
-  const parlanteIzqObj = equipoDeSlot(v.parlanteIzq, construirParlante, 0);
-  const parlanteDerObj = equipoDeSlot(v.parlanteDer, construirParlante, 0);
-  // Tags para el raycaster de arrastre (iniciarSala3d.ts). Amplificador/
-  // streamer/DAC comparten el tag 'rack': arrastrar cualquiera de los tres
-  // mueve al grupo entero (ver RefsMovibles/posicionarMovibles) — "el rack"
-  // es un solo objeto para el gesto, aunque sean tres mallas.
-  parlanteIzqObj.userData.arrastrable = 'parlanteIzq';
-  parlanteDerObj.userData.arrastrable = 'parlanteDer';
-  grupo.add(parlanteIzqObj, parlanteDerObj);
-  const muebleObj = v.apoyoParlantes === 'mueble' ? construirMueble(Math.abs(v.parlanteDer.posicion.x - v.parlanteIzq.posicion.x) + 0.4) : null;
-  if (muebleObj) grupo.add(muebleObj);
-
-  const amplificadorObj = equipoDeSlot(v.amplificador, construirAmplificador, 0);
-  const streamerObj = equipoDeSlot(v.streamer, construirFuente, 0);
-  const dacObj = equipoDeSlot(v.dac, construirFuente, 0);
-  amplificadorObj.userData.arrastrable = 'rack';
-  streamerObj.userData.arrastrable = 'rack';
-  dacObj.userData.arrastrable = 'rack';
-  grupo.add(amplificadorObj, streamerObj, dacObj);
-
-  const asientoObj = construirAsiento(v.asiento.tipo);
-  asientoObj.userData.arrastrable = 'asiento';
-  grupo.add(asientoObj);
-
-  const mesaObj = construirMesa();
-  mesaObj.userData.arrastrable = 'mesa';
-  grupo.add(mesaObj);
-
-  const refs: RefsMovibles = { parlanteIzq: parlanteIzqObj, parlanteDer: parlanteDerObj, asiento: asientoObj, mueble: muebleObj, amplificador: amplificadorObj, streamer: streamerObj, dac: dacObj, mesa: mesaObj };
-  posicionarMovibles(refs, v);
-
-  function moverEquipos(vNuevo: Pick<DisposicionVisualSala3d, 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'apoyoParlantes' | 'amplificador' | 'streamer' | 'dac' | 'mesa'>): void {
-    posicionarMovibles(refs, vNuevo);
+    if (!m.visible || m.material === 'vacio') continue;
+    const dx = m.b.x - m.a.x;
+    const dz = m.b.y - m.a.y;
+    const largo = Math.hypot(dx, dz);
+    const esFrontalPosterior = m.nombre === 'frontal' || m.nombre === 'posterior';
+    const largoCaja = largo + (esFrontalPosterior ? 2 * t : 0);
+    const sentido = m.nombre === 'frontal' ? { x: 0, z: -1 } : m.nombre === 'posterior' ? { x: 0, z: 1 } : m.nombre === 'izquierdo' ? { x: -1, z: 0 } : { x: 1, z: 0 };
+    const objeto = new THREE.Group();
+    objeto.position.set((m.a.x + m.b.x) / 2 + (sentido.x * t) / 2, limites.altoM / 2, (m.a.y + m.b.y) / 2 + (sentido.z * t) / 2);
+    // rotation.y lleva +X hacia -Z: atan2(-dz, dx) alinea el largo con el muro (ficha `sala3d`).
+    objeto.rotation.y = Math.atan2(-dz, dx);
+    if (m.material === 'vidrio') {
+      const marco = mat(0x24272a, { metalness: 0.5, roughness: 0.45 });
+      const vidrio = new THREE.MeshStandardMaterial({ color: 0x86b4d2, transparent: true, opacity: 0.38, emissive: 0x1b3a52, emissiveIntensity: 0.5, roughness: 0.08, metalness: 0.2, depthWrite: false });
+      const h = limites.altoM;
+      for (const y of [-h / 2 + 0.035, h / 2 - 0.035]) objeto.add(en(cajaR(largoCaja, 0.07, 0.07, marco, 0.004), 0, y, 0));
+      const n = Math.max(2, Math.round(largo / 1.25));
+      for (let i = 0; i <= n; i++) objeto.add(en(cajaR(0.05, h, 0.07, marco, 0.004), -largo / 2 + (i * largo) / n, 0, 0));
+      objeto.add(new THREE.Mesh(new THREE.BoxGeometry(largo, h - 0.14, 0.012), vidrio));
+    } else {
+      const tex = texturaMuro(m.material);
+      const texMuro = tex.tex.clone();
+      texMuro.repeat.set(largoCaja / tex.ladoM, limites.altoM / tex.ladoM);
+      texturasPropias.push(texMuro);
+      const malla = new THREE.Mesh(new THREE.BoxGeometry(largoCaja, limites.altoM, t), mat(m.nombre === 'frontal' ? 0xe9e6e1 : 0xffffff, { map: texMuro, roughness: 0.92 }));
+      malla.receiveShadow = true;
+      objeto.add(malla);
+    }
+    grupo.add(objeto);
+    const borde = m.nombre === 'frontal' || m.nombre === 'posterior' ? m.a.y : m.a.x;
+    const afuera =
+      m.nombre === 'frontal'
+        ? (c: THREE.Vector3) => c.z < borde
+        : m.nombre === 'posterior'
+          ? (c: THREE.Vector3) => c.z > borde
+          : m.nombre === 'izquierdo'
+            ? (c: THREE.Vector3) => c.x < borde
+            : (c: THREE.Vector3) => c.x > borde;
+    muros.push({ objeto, afuera });
   }
 
-  function dispose(): void {
-    grupo.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-        obj.geometry.dispose();
-        const materiales = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const mat of materiales) {
-          const conMapa = mat as THREE.Material & { map?: THREE.Texture | null };
-          conMapa.map?.dispose();
-          mat.dispose();
-        }
+  // Alfombra entre los parlantes y el asiento (no sobre un piso de alfombra).
+  const texAlfombra = texturaPiso('alfombra').tex.clone();
+  texAlfombra.repeat.set(2, 2);
+  texturasPropias.push(texAlfombra);
+  const alfombra = sombreada(new THREE.Mesh(new THREE.BoxGeometry(1, 0.012, 1), mat(0xb9b0a3, { map: texAlfombra, roughness: 1 })), false);
+  alfombra.visible = v.piso !== 'alfombra';
+  grupo.add(alfombra);
+
+  // Mueble bajo los parlantes, si van sobre mueble: también lleva los equipos.
+  let mueble: THREE.Group | null = null;
+  if (v.mueble.visible) {
+    mueble = construirMueble(v.mueble.anchoM);
+    mueble.add(sombraContacto(v.mueble.anchoM, RACK.fondo));
+    grupo.add(mueble);
+  }
+
+  // Asiento.
+  const asiento = new THREE.Group();
+  asiento.add(construirAsiento(v.asiento.tipo));
+  asiento.add(sombraContacto(v.asiento.tipo === 'sofa' ? 2.0 : 0.8, 0.8));
+  etiquetar(asiento, 'asiento');
+  grupo.add(asiento);
+
+  // Rack con sus tres repisas: ampli arriba, streamer y DAC en la del medio.
+  // Con los parlantes sobre el mueble, el grupo sólo lleva los equipos, que
+  // van en ese mueble (mismas alturas de repisa).
+  const rack = new THREE.Group();
+  if (!v.mueble.visible) {
+    rack.add(construirRack());
+    rack.add(sombraContacto(RACK.ancho, RACK.fondo));
+  }
+  grupo.add(rack);
+
+  // Mesa (comedor), sólo con zona abierta donde quepa.
+  const mesa = new THREE.Group();
+  mesa.add(construirMesa());
+  mesa.add(sombraContacto(1.2, 1.2));
+  mesa.visible = v.mesa.visible;
+  etiquetar(mesa, 'mesa');
+  grupo.add(mesa);
+
+  function slotVacio(padre: THREE.Object3D, x: number, y: number, z: number): SlotEscena {
+    const raiz = new THREE.Group();
+    raiz.position.set(x, y, z);
+    padre.add(raiz);
+    const contenido = new THREE.Group();
+    raiz.add(contenido);
+    return { raiz, contenido, fantasma: new THREE.Group(), sombra: new THREE.Mesh(), emisivos: [], luz: null, presente: false, altoM: 0.2 };
+  }
+
+  function llenarParlante(s: SlotEscena, forma: FormaParlante, presente: boolean): void {
+    const ancho = forma === 'columna' ? PARLANTE_COLUMNA.ancho : PARLANTE_ATRIL.ancho;
+    const fondo = forma === 'columna' ? PARLANTE_COLUMNA.fondo : PARLANTE_ATRIL.fondo;
+    const alto = alturaParlante(forma, v.apoyoParlantes);
+    s.altoM = alto * 0.75;
+    s.sombra = sombraContacto(forma === 'columna' ? 0.4 : 0.34, forma === 'columna' ? 0.44 : 0.38);
+    s.raiz.add(s.sombra);
+    s.fantasma = silueta(ancho + 0.02, alto, fondo + 0.02);
+    s.raiz.add(s.fantasma);
+    s.raiz.add(volumenToque(ancho + HOLGURA_TOQUE_M, alto, fondo + HOLGURA_TOQUE_M));
+    s.presente = presente;
+    if (presente) s.contenido.add(construirParlante(forma, v.apoyoParlantes));
+    s.fantasma.visible = !presente;
+    s.sombra.visible = presente;
+  }
+
+  function llenarElectronica(s: SlotEscena, e: Electronica, presente: boolean): void {
+    const [ancho, alto, fondo] = e.medidas;
+    s.altoM = alto / 2;
+    s.sombra = sombraContacto(ancho * 0.9, fondo * 0.9);
+    s.raiz.add(s.sombra);
+    s.fantasma = silueta(ancho, alto, fondo);
+    s.raiz.add(s.fantasma);
+    s.presente = presente;
+    if (presente) {
+      s.contenido.add(e.g);
+      s.emisivos = e.emisivos;
+      s.luz = e.luz;
+    } else {
+      liberarObjeto(e.g);
+    }
+    s.fantasma.visible = !presente;
+    s.sombra.visible = presente;
+  }
+
+  const slots = {} as Record<SlotEquipo, SlotEscena>;
+  slots.parlanteIzq = slotVacio(grupo, 0, 0, 0);
+  slots.parlanteDer = slotVacio(grupo, 0, 0, 0);
+  llenarParlante(slots.parlanteIzq, v.parlanteIzq.forma, v.parlanteIzq.presente);
+  llenarParlante(slots.parlanteDer, v.parlanteDer.forma, v.parlanteDer.presente);
+  etiquetar(slots.parlanteIzq.raiz, 'parlanteIzq');
+  etiquetar(slots.parlanteDer.raiz, 'parlanteDer');
+
+  slots.amplificador = slotVacio(rack, 0, RACK_ALTO_SUPERIOR_M, 0);
+  slots.streamer = slotVacio(rack, -ANCLA_RACK_SEPARACION_M, RACK_ALTO_MEDIO_M, 0.02);
+  slots.dac = slotVacio(rack, ANCLA_RACK_SEPARACION_M, RACK_ALTO_MEDIO_M, 0.02);
+  llenarElectronica(slots.amplificador, construirAmplificador(v.amplificador.forma), v.amplificador.presente);
+  llenarElectronica(slots.streamer, construirFuente(v.streamer.forma), v.streamer.presente);
+  llenarElectronica(slots.dac, construirFuente(v.dac.forma), v.dac.presente);
+  // Sobre el mueble, los equipos siguen a los parlantes: no se arrastran solos.
+  if (!v.mueble.visible) etiquetar(rack, 'rack');
+
+  // Líneas que se rehacen en cada movimiento: triángulo y cables.
+  const lineas = new THREE.Group();
+  grupo.add(lineas);
+  const cables: THREE.Mesh[] = [];
+  const etiquetas: PuntosEtiqueta = { ancho: new THREE.Vector3(), fondo: new THREE.Vector3(), alto: new THREE.Vector3(), angulo: new THREE.Vector3() };
+
+  function rehacerLineas(vv: DisposicionVisualSala3d, ex: ExtrasEscena): void {
+    lineas.children.forEach((c) => liberarObjeto(c));
+    lineas.clear();
+    cables.length = 0;
+    const y = vv.alturaEscuchaM;
+    const izq = vv.parlanteIzq.posicion;
+    const der = vv.parlanteDer.posicion;
+    const asientoP = vv.asiento.posicion;
+    const P = [new THREE.Vector3(izq.x, y, izq.y), new THREE.Vector3(asientoP.x, y, asientoP.y), new THREE.Vector3(der.x, y, der.y)];
+    for (const [a, b] of [[0, 1], [2, 1], [0, 2]] as const) {
+      const material = new THREE.LineDashedMaterial({ color: ex.tonoTriangulo === 'ok' ? TONO.ok : TONO.warn, dashSize: 0.09, gapSize: 0.06, transparent: true, opacity: 0.85 });
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([P[a]!, P[b]!]), material);
+      l.computeLineDistances();
+      lineas.add(l);
+    }
+    etiquetas.angulo.set((izq.x + der.x + 2 * asientoP.x) / 4, y, (izq.y + der.y + 2 * asientoP.y) / 4);
+
+    // Cables por el piso, del rack a cada parlante, con el color del resultado.
+    if (vv.amplificador.presente) {
+      const r = vv.amplificador.posicion;
+      const c = ex.tonoCable ? TONO[ex.tonoCable] : TONO.nulo;
+      for (const [k, lado] of [['parlanteIzq', -1], ['parlanteDer', 1]] as const) {
+        if (!vv[k].presente) continue;
+        const p = vv[k].posicion;
+        const a = new THREE.Vector3(r.x + lado * 0.12, RACK_ALTO_SUPERIOR_M + 0.03, r.y - 0.15);
+        const b = new THREE.Vector3(p.x, 0.25, p.y - 0.1);
+        const q = (k2: number) => new THREE.Vector3(a.x + (b.x - a.x) * k2, 0.012, a.z + (b.z - a.z) * k2);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([a, q(0.12), q(0.5), q(0.88), b]), 48, 0.008, 6), mat(c, { roughness: 0.45 }));
+        // Qué parlante alimenta: la animación de entrada lo dibuja de a poco.
+        m.userData.slot = k;
+        lineas.add(m);
+        cables.push(m);
       }
-    });
+    }
   }
 
-  return { grupo, moverEquipos, dispose };
+  function aplicarPosiciones(vv: DisposicionVisualSala3d, ex: ExtrasEscena): void {
+    const asientoP = vv.asiento.posicion;
+    for (const k of ['parlanteIzq', 'parlanteDer'] as const) {
+      const p = vv[k].posicion;
+      slots[k].raiz.position.set(p.x, 0, p.y);
+      // Casi de frente al asiento, como en la maqueta (puramente visual).
+      slots[k].raiz.rotation.y = Math.atan2(asientoP.x - p.x, asientoP.y - p.y) * 0.88;
+    }
+    const izq = vv.parlanteIzq.posicion;
+    const der = vv.parlanteDer.posicion;
+    const medio = { x: (izq.x + der.x) / 2, y: (izq.y + der.y) / 2 };
+    if (mueble) {
+      mueble.position.set(vv.mueble.centro.x, 0, vv.mueble.centro.y);
+      mueble.rotation.y = -vv.mueble.anguloRad;
+    }
+    asiento.position.set(asientoP.x, 0, asientoP.y);
+    // Frente del asiento (+Z local) hacia el punto medio de los parlantes.
+    asiento.rotation.y = Math.atan2(medio.x - asientoP.x, medio.y - asientoP.y);
+    const dist = Math.hypot(asientoP.x - medio.x, asientoP.y - medio.y);
+    const separacion = Math.hypot(der.x - izq.x, der.y - izq.y);
+    alfombra.scale.set(Math.min(Math.max(separacion * 0.95, 1.2), anchoTotal - 0.4), 1, Math.min(Math.max(dist * 0.72, 0.6), 2.6));
+    alfombra.position.set((medio.x + asientoP.x) / 2, 0.006, (medio.y + asientoP.y) / 2);
+    alfombra.rotation.y = asiento.rotation.y;
+    rack.position.set(vv.amplificador.posicion.x, 0, vv.amplificador.posicion.y);
+    // `rotation.y = -θ` lleva el +X local a la dirección izquierdo → derecho.
+    rack.rotation.y = vv.mueble.visible ? -vv.mueble.anguloRad : 0;
+    mesa.position.set(vv.mesa.posicion.x, 0, vv.mesa.posicion.y);
+    rehacerLineas(vv, ex);
+  }
+
+  aplicarPosiciones(v, extras);
+  etiquetas.ancho.set(cx, 0.02, limites.y1 + 0.18);
+  etiquetas.fondo.set(limites.x1 + 0.18, 0.02, cz);
+  etiquetas.alto.set(limites.x0, limites.altoM * 0.6, limites.y0);
+
+  return {
+    grupo,
+    limites,
+    slots,
+    cables,
+    etiquetas,
+    focoDe(slot: SlotEquipo): THREE.Vector3 {
+      const s = slots[slot];
+      const p = new THREE.Vector3();
+      s.raiz.getWorldPosition(p);
+      p.y += s.altoM;
+      return p;
+    },
+    moverEquipos: aplicarPosiciones,
+    ocultarMurosCercanos(camara: THREE.Vector3, planta: boolean): void {
+      for (const m of muros) m.objeto.visible = planta || !m.afuera(camara);
+    },
+    extraerContenido(slot: SlotEquipo): THREE.Group | null {
+      const s = slots[slot];
+      if (!s.presente || s.contenido.children.length === 0) return null;
+      const viejo = s.contenido;
+      const mundo = new THREE.Vector3();
+      const giro = new THREE.Quaternion();
+      viejo.getWorldPosition(mundo);
+      viejo.getWorldQuaternion(giro);
+      s.raiz.remove(viejo);
+      viejo.position.copy(mundo);
+      viejo.quaternion.copy(giro);
+      s.contenido = new THREE.Group();
+      s.raiz.add(s.contenido);
+      s.presente = false;
+      return viejo;
+    },
+    dispose(): void {
+      texturasPropias.forEach((x) => x.dispose());
+      liberarObjeto(grupo);
+    },
+  };
 }
 
-// ---------------------------------------------------------------------
-// Cámaras — perspectiva orbital ("Ver 3D") y ortográfica cenital ("Planta").
-// ---------------------------------------------------------------------
+// ---- cámaras ----
 
 export interface CamarasSala3d {
   perspectiva: THREE.PerspectiveCamera;
   ortografica: THREE.OrthographicCamera;
 }
 
+/** Lente de unos 36° de campo vertical, para no deformar los muros (spec,
+ * «Cámara»); la planta, sin perspectiva. */
 export function crearCamaras(): CamarasSala3d {
-  const perspectiva = new THREE.PerspectiveCamera(36, 1, 0.1, 60);
-  const ortografica = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 60);
-  return { perspectiva, ortografica };
+  return { perspectiva: new THREE.PerspectiveCamera(36, 1, 0.1, 80), ortografica: new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 80) };
+}
+
+// ---- luz ----
+
+export interface Iluminacion {
+  ajustar(limites: LimitesSala): void;
+  dispose(): void;
 }
 
 /**
- * Encuadra la cámara ortográfica ("Planta") para que la sala completa
- * (según `limites`) entre en el viewport — sin estado de órbita que
- * preservar (vista cenital fija), segura de llamar en cada resize.
+ * Luz de maqueta de noche (spec, «Luz»): una principal cálida (#ffe2bd)
+ * desde arriba con sombras suaves, una ambiente pareja para que ninguna cara
+ * quede negra, un relleno frío muy tenue y un entorno de reflejos discreto
+ * para metal, vidrio y laca. Intensidades en las unidades físicas de esta
+ * versión de three.js (no las del r128 del prototipo): ajustadas mirando el
+ * resultado, como pide la especificación.
  */
-export function encuadrarOrtografica(camara: THREE.OrthographicCamera, limites: LimitesSala, anchoPx: number, altoPx: number): void {
-  const anchoM = limites.x1 - limites.x0;
-  const largoM = limites.y1 - limites.y0;
-  const centroX = (limites.x0 + limites.x1) / 2;
-  const centroY = (limites.y0 + limites.y1) / 2;
-  const aspecto = Math.max(1e-3, anchoPx / Math.max(1, altoPx));
-  const medioAlto = Math.max(anchoM / aspecto, largoM) / 2 + 0.4;
-
-  camara.left = -medioAlto * aspecto;
-  camara.right = medioAlto * aspecto;
-  camara.top = medioAlto;
-  camara.bottom = -medioAlto;
-  camara.updateProjectionMatrix();
-  camara.position.set(centroX, 20, centroY);
-  camara.up.set(0, 0, -1);
-  camara.lookAt(centroX, 0, centroY);
-}
-
-/** Sólo el aspecto — la posición de la cámara orbital la gobierna
- * `iniciarSala3d.ts` (ángulos de órbita), para que redimensionar la
- * ventana no pise el punto de vista que el usuario ya eligió. */
-export function ajustarAspectoPerspectiva(camara: THREE.PerspectiveCamera, anchoPx: number, altoPx: number): void {
-  camara.aspect = Math.max(1e-3, anchoPx / Math.max(1, altoPx));
-  camara.updateProjectionMatrix();
+export function crearIluminacion(escena: THREE.Scene, renderer: THREE.WebGLRenderer, entorno: THREE.Texture | null): Iluminacion {
+  escena.background = new THREE.Color(0x0b0c0c);
+  if (entorno) {
+    escena.environment = entorno;
+    escena.environmentIntensity = 0.32;
+  }
+  const ambiente = new THREE.HemisphereLight(0xfff1de, 0x2a2622, 1.9);
+  const principal = new THREE.SpotLight(0xffe2bd, 5.2, 0, 0.95, 0.75, 0);
+  principal.castShadow = true;
+  principal.shadow.mapSize.set(2048, 2048);
+  principal.shadow.bias = -0.0005;
+  principal.shadow.normalBias = 0.02;
+  principal.shadow.radius = 6;
+  const relleno = new THREE.DirectionalLight(0xbfd2e6, 0.55);
+  escena.add(ambiente, principal, principal.target, relleno, relleno.target);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  return {
+    ajustar(limites: LimitesSala): void {
+      const cx = (limites.x0 + limites.x1) / 2;
+      const cz = (limites.y0 + limites.y1) / 2;
+      const lado = Math.max(limites.x1 - limites.x0, limites.y1 - limites.y0);
+      principal.position.set(cx + lado * 0.08, limites.altoM + 2.6 + lado * 0.25, cz + lado * 0.15);
+      principal.target.position.set(cx, 0, cz - lado * 0.05);
+      principal.angle = Math.min(1.1, Math.atan((lado * 0.85) / (limites.altoM + 2.6)) + 0.2);
+      principal.shadow.camera.near = 0.5;
+      principal.shadow.camera.far = limites.altoM + 8 + lado;
+      principal.shadow.camera.updateProjectionMatrix();
+      relleno.position.set(cx + lado, limites.altoM + 1.5, cz + lado * 1.4);
+      relleno.target.position.set(cx, 0, cz);
+    },
+    dispose(): void {
+      principal.shadow.map?.dispose();
+      escena.remove(ambiente, principal, principal.target, relleno, relleno.target);
+    },
+  };
 }

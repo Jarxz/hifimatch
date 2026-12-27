@@ -6,25 +6,21 @@ import type { Sala, DisposicionSala, Punto } from '../../../packages/engine/src/
 import { evaluarPotencia, PICO_OBJETIVO_DB } from '../../../packages/engine/src/potencia.ts';
 import { evaluarCarga } from '../../../packages/engine/src/carga.ts';
 import { evaluarAmortiguamiento } from '../../../packages/engine/src/amortiguamiento.ts';
-import { evaluarPuenteImpedancias, evaluarRecorridoVolumen } from '../../../packages/engine/src/ganancia.ts';
 import type { ResultadoPuenteImpedancias, ResultadoRecorridoVolumen } from '../../../packages/engine/src/ganancia.ts';
-import { evaluarModos, evaluarModos3D, evaluarNuloEscucha, evaluarAcoplamientoModal, techoModosDesdeSchroeder } from '../../../packages/engine/src/modos.ts';
+import { evaluarModos3D, evaluarNuloEscucha, evaluarAcoplamientoModal } from '../../../packages/engine/src/modos.ts';
 import { evaluarReverberacion, ABSORCION_MURO_BANDAS, ABSORCION_PISO_BANDAS, ABSORCION_TECHO_BANDAS } from '../../../packages/engine/src/reverberacion.ts';
 import type { MaterialMuro, MaterialPiso, MaterialTecho, Materiales } from '../../../packages/engine/src/reverberacion.ts';
 import { frecuenciaModoAxialHz } from '../../../packages/engine/src/unidades.ts';
-import { evaluarFiltroPeine, evaluarAsimetria, evaluarAnguloEscucha } from '../../../packages/engine/src/colocacion.ts';
+import { evaluarFiltroPeine, evaluarAnguloEscucha } from '../../../packages/engine/src/colocacion.ts';
 import type { Genero } from '../../../packages/engine/src/genero.ts';
 import { CREST_FACTOR_DB } from '../../../packages/engine/src/genero.ts';
-import { calcularVeredicto } from '../../../packages/engine/src/veredicto.ts';
 import { peorConfianza } from '../../../packages/engine/src/tipos.ts';
-import type { NivelEscucha } from '../../../packages/engine/src/potencia.ts';
 import type { Idioma } from '../../../packages/data/src/idioma.ts';
 import { validarContacto } from '../../../packages/contact/src/contacto.ts';
 import type { EntradaContacto } from '../../../packages/contact/src/contacto.ts';
 import { validarMensaje } from '../../../packages/mensajes/src/mensajes.ts';
 import type { EntradaMensaje, MensajePublico } from '../../../packages/mensajes/src/mensajes.ts';
 import { construirFuenteWeb } from '../../../packages/buscador/src/buscador.ts';
-import type { CategoriaBusqueda } from '../../../packages/buscador/src/buscador.ts';
 import type { ParlanteCat, AmplificadorCat, FuenteCat } from '../../../packages/data/src/tipos-catalogo.ts';
 
 import { estado } from './estado.ts';
@@ -51,10 +47,10 @@ import { LIMITES_DIMENSION_M, validarDimension } from './vista/dimensiones.ts';
 import type { DimensionSala } from './vista/dimensiones.ts';
 import type { DatosResumenConfig } from './vista/resumenConfig.ts';
 import { infoHtmlParlante, infoHtmlAmplificador, infoHtmlFuente } from './vista/selectores.ts';
-import { buscarLocal, separarMarcaModelo } from './datos/buscadorLocal.ts';
-import type { CategoriaLocal } from './datos/buscadorLocal.ts';
+import { pasoLocal, prepararBusquedaWeb, interpretarRespuestaWeb, textoEstadoBusqueda, combinarResultados, ESPERA_BUSQUEDA_WEB_MS, RUTA_BUSQUEDA_WEB } from './datos/busquedaEquipos.ts';
+import type { CategoriaLocal, EquipoCatalogo } from './datos/buscadorLocal.ts';
 import { registrarEquipo, buscarEnRegistro } from './datos/registroEquipos.ts';
-import { modeloListaResultados, modeloEstadoBusqueda, modeloPanelManual, modeloSinCoincidenciasLocales } from './vista/resultadosBusqueda.ts';
+import { modeloListaResultados, modeloEstadoBusqueda, modeloPanelManual, modeloBuscando } from './vista/resultadosBusqueda.ts';
 import { listaMensajesHtml, estadoCargandoMensajesHtml, estadoErrorMensajesHtml, estadoFileProtocolMensajesHtml } from './vista/mensajes.ts';
 import { construirEscala } from './vista/medidor.ts';
 import { construirPlanoSvg } from './vista/plano.ts';
@@ -64,27 +60,18 @@ import type { EstadoSala3d } from './sala3d/estadoUrl.ts';
 import { CLAVE_RETORNO_SALA3D, leerRetornoSala3d, recortarRetornoSala3d } from './sala3d/retorno.ts';
 import type { RetornoSala3d } from './sala3d/retorno.ts';
 import { formaDeParlante, formaDeAmplificador, formaDeFuente, FORMA_FUENTE_POR_DEFECTO } from '../../../packages/data/src/forma.ts';
+import { analizarCompartido, construirSnapshot as construirSnapshotAnalisis, NIVEL_MOTOR } from './vista/analisis.ts';
+import type { AnalisisCompartido, SnapshotAnalisis } from './vista/analisis.ts';
 import { construirCurvasModalesSvg } from './vista/curvamodal.ts';
 import { construirGraficoModosSvg } from './vista/graficoModos.ts';
 import {
-  modeloPotencia,
-  modeloCarga,
-  modeloAmortiguamiento,
-  modeloPuente,
-  modeloRecorrido,
-  modeloModos,
   modeloModos3D,
-  modeloFiltroPeine,
-  modeloTrianguloEscucha,
-  modeloReverberacion,
   modeloUbicacionParlantes,
   modeloResumenFinal,
   modeloNotaSinDatos,
-  modeloVeredicto,
   modeloRecomendacionesTop,
   modeloDocumento,
 } from './vista/resultado.ts';
-import type { ComponenteResumen } from './vista/resultado.ts';
 import {
   pintarCadena,
   pintarSala,
@@ -111,78 +98,18 @@ import {
 } from './vista/pintar.ts';
 import { elegirMatchDelMes } from './datos/matchDelMes.ts';
 import { modeloMatchDelMes } from './vista/matchDelMes.ts';
-import { parlanteDelCatalogo, amplificadorDelCatalogo, fuenteDelCatalogo } from './datos/adaptadores.ts';
 import { especParlante, especAmplificador, especFuente } from './datos/etiquetas.ts';
 import { num, numConSigno } from './formato/numeros.ts';
 import { idiomaInicial, guardarIdioma, aplicarCromoEstatico, textosDe } from './idioma/idioma.ts';
 import { codificarEstadoAr } from './ar/estadoUrl.ts';
 import type { EstadoAr } from './ar/estadoUrl.ts';
 
-const NIVEL_MOTOR: Record<NivelUI, NivelEscucha> = { mod: 'moderado', alto: 'alto', ref: 'referencia' };
-
 let idiomaActual: Idioma = idiomaInicial();
 
-/**
- * Parte del análisis que NO depende de la posición de los parlantes —
- * carga, puente/recorrido de ganancia, modos y reverberación sólo miran la
- * sala y el equipo elegido, nunca la disposición (confirmado leyendo
- * potencia.ts/modos.ts/reverberacion.ts: sólo evaluarPotencia recibe una
- * distancia). Se calcula una sola vez por "Analizar" y viven acá, en vez
- * de duplicarse entre la pestaña "Análisis original" y "Modificado".
- */
-interface UltimoAnalisis {
-  sala: Sala;
-  spk: ReturnType<typeof buscarParlante>;
-  amp: ReturnType<typeof buscarAmplificador>;
-  parlanteM: ReturnType<typeof parlanteDelCatalogo>;
-  ampM: ReturnType<typeof amplificadorDelCatalogo>;
-  streamer: ReturnType<typeof buscarFuente> | null;
-  dac: ReturnType<typeof buscarFuente> | null;
-  resCarga: ReturnType<typeof evaluarCarga>;
-  mCarga: ReturnType<typeof modeloCarga>;
-  resAmortiguamiento: ReturnType<typeof evaluarAmortiguamiento>;
-  mAmortiguamiento: ReturnType<typeof modeloAmortiguamiento>;
-  resPuenteStreamer: ResultadoPuenteImpedancias | null;
-  mPuenteStreamer: ReturnType<typeof modeloPuente> | null;
-  resRecorridoStreamer: ResultadoRecorridoVolumen | null;
-  mRecorridoStreamer: ReturnType<typeof modeloRecorrido> | null;
-  resPuenteDac: ResultadoPuenteImpedancias | null;
-  mPuenteDac: ReturnType<typeof modeloPuente> | null;
-  resRecorridoDac: ResultadoRecorridoVolumen | null;
-  mRecorridoDac: ReturnType<typeof modeloRecorrido> | null;
-  resModos: ReturnType<typeof evaluarModos>;
-  resReverb: ReturnType<typeof evaluarReverberacion>;
-  mReverb: ReturnType<typeof modeloReverberacion>;
-  materiales: Materiales;
-  murosVista: MurosVista;
-  nivelTexto: string;
-  picoObjetivo: number;
-}
-
-/** Parte del análisis que sí depende de la posición de los parlantes —
- * una por pestaña ("Análisis original" / "Modificado"). */
-interface SnapshotAnalisis {
-  disposicion: DisposicionSala;
-  resPot: ReturnType<typeof evaluarPotencia>;
-  mPot: ReturnType<typeof modeloPotencia>;
-  /** Depende de `disposicion.puntoDulce.y` (cruce geometría↔modo, ver
-   * modos.ts) — a diferencia de `resModos`, que sólo mira dimensiones. */
-  resNuloEscucha: ReturnType<typeof evaluarNuloEscucha>;
-  /** Acoplamiento modal del PARLANTE (peor de los dos canales, ver
-   * `construirSnapshot`) — misma dependencia de disposición que resNuloEscucha. */
-  resAcoplamiento: ReturnType<typeof evaluarAcoplamientoModal>;
-  mModos: ReturnType<typeof modeloModos>;
-  mFiltroPeine: ReturnType<typeof modeloFiltroPeine>;
-  mTriangulo: ReturnType<typeof modeloTrianguloEscucha>;
-  veredicto: ReturnType<typeof calcularVeredicto>;
-  mVeredicto: ReturnType<typeof modeloVeredicto>;
-  componentesResumen: ComponenteResumen[];
-  /** Candado del punto de escucha con el que se calculó ESTE snapshot — ver
-   * estado.ts. "Análisis original" siempre es `false` (nunca pasa por el
-   * candado); "Modificado" refleja el estado real al momento de
-   * "Recalcular". El comparador avisa cuando difieren entre pestañas. */
-  candadoAbierto: boolean;
-}
+/** La parte del análisis que no depende de dónde están los parlantes, y el
+ * snapshot de una disposición: el cálculo vive en `vista/analisis.ts`, que
+ * comparte la sala 3D; aquí sólo se guarda y se pinta. */
+type UltimoAnalisis = AnalisisCompartido;
 
 /** "The Match Recomendado" se calcula UNA sola vez al cargar (no depende
  * de nada que el usuario elija) y se cachea acá — cambiar de idioma sólo
@@ -240,11 +167,6 @@ function repintarPlano(): void {
       ultimoPlano.referenciaSimetricaM
     )
   );
-}
-
-function nivelTextoDe(lvl: NivelUI, idioma: Idioma): string {
-  const t = textosDe(idioma).config;
-  return { mod: t.nivelModerado, alto: t.nivelAlto, ref: t.nivelReferencia }[lvl];
 }
 
 /**
@@ -521,24 +443,12 @@ function pick(kind: 'spk' | 'amp' | 'streamer' | 'dac', valor: string): void {
 // packages/buscador/src/buscador.ts para el porqué de cada decisión de
 // fondo (rangos físicos, las 2 llamadas a Gemini, el geo-gate); acá
 // sólo se orquesta la UI.
-const CATEGORIA_BUSQUEDA: Record<CategoriaLocal, CategoriaBusqueda> = {
-  spk: 'parlante',
-  amp: 'amplificador',
-  streamer: 'streamer',
-  dac: 'dac',
-};
-
 interface PanelBuscador {
   kind: CategoriaLocal;
   input: HTMLInputElement;
   panel: HTMLElement;
 }
 
-/** Cuánto esperar sin tecleo antes de buscar en la web sola, cuando el
- * catálogo local no encontró nada — corto para sentirse automático,
- * largo para no lanzar una búsqueda real (costo de Tavily+Gemini) por
- * cada letra de una marca larga. */
-const ESPERA_BUSQUEDA_WEB_MS = 600;
 const temporizadoresBusquedaWeb = new Map<CategoriaLocal, ReturnType<typeof setTimeout>>();
 /** Evita 2 búsquedas web idénticas en vuelo a la vez para la misma
  * categoría (costo real): guarda qué texto está buscando cada una
@@ -636,9 +546,11 @@ function buscarEquipoPorId(kind: CategoriaLocal, id: string): string | null {
  * Streamer/DAC siguen con "usar sin datos de salida" — no le pide un
  * número a nadie, el motor no exige ninguno para esa categoría.
  */
-function mostrarPanelManual(p: PanelBuscador, textoEstado: string | null, marca: string, modelo: string): void {
+function mostrarPanelManual(p: PanelBuscador, textoEstado: string | null, marca: string, modelo: string, locales: readonly EquipoCatalogo[] = []): void {
   const estadoHtml = textoEstado ? modeloEstadoBusqueda(textoEstado) : '';
-  mostrarPanelBuscador(p, estadoHtml + modeloPanelManual(p.kind, idiomaActual));
+  // Lo que el catálogo ya sugirió sigue arriba, en la misma lista: la búsqueda
+  // en internet no encontró más, pero la persona puede elegir uno de esos.
+  mostrarPanelBuscador(p, modeloListaResultados(locales, p.kind, idiomaActual, true) + estadoHtml + modeloPanelManual(p.kind, idiomaActual));
   wireAccionesSinResultado(p, marca, modelo);
 }
 
@@ -662,83 +574,65 @@ function wireAccionesSinResultado(p: PanelBuscador, marca: string, modelo: strin
 }
 
 /**
- * Orquesta el flujo completo de una búsqueda a partir de un único campo
- * de texto: catálogo curado local primero (Fuse.js, $0, instantáneo —
- * el texto completo entra como una sola consulta, sin separar marca de
- * modelo, ver `buscarLocal`) → si no hay nada Y el campo no está vacío,
- * búsqueda web (`/api/buscar-equipo`) → si tampoco, ficha manual. Con
- * el campo vacío, lista el catálogo completo de la categoría (explorar
- * sin saber qué buscar).
+ * Un solo buscador (pedido del dueño, 2026-12-27: «que no separe entre
+ * catálogo y web»): un campo y una sola lista. Al escribir, el catálogo
+ * curado responde al instante (Fuse.js, el texto entero como una sola
+ * consulta). Si no tiene lo tipeado —nada, o sólo algo parecido—, la
+ * búsqueda en internet (`/api/buscar-equipo`) sigue sola a los 600 ms sin
+ * tecleo (`programarBusquedaWebAutomatica`) y lo hallado se suma a la misma
+ * lista. Las decisiones viven en `datos/busquedaEquipos.ts`, compartidas
+ * con la sala 3D.
  *
- * `forzarWeb` (default false): salta el catálogo local y va directo a
- * la web. La dispara el botón "ninguno de estos es mi equipo" de
- * `modeloListaResultados`, la tecla Enter, o — sin que el usuario haga
- * nada — el temporizador de `programarBusquedaWebAutomatica` cuando el
- * catálogo local no encontró nada. Sin el botón explícito, un candidato
- * local parecido pero equivocado (ej. "Yamaha A-S1200" al buscar "Yamaha
- * A-S3200") bloquearía la búsqueda web sin dar ningún camino hacia
- * adelante — bug real reportado por el usuario; por eso ese caso
- * (Fuse.js SÍ encuentra algo, aunque sea lo que no es) nunca programa el
- * temporizador automático, sólo ofrece el botón.
+ * `forzarWeb`: busca en internet ya. La disparan el temporizador, la tecla
+ * Enter y el botón «Mi equipo no está en la lista» (cuando el catálogo tiene
+ * una coincidencia clara y por eso la búsqueda no siguió sola).
  *
- * Sólo para la búsqueda web hace falta marca y modelo por separado —
- * `separarMarcaModelo` los separa recién acá, nunca antes.
+ * Con la lista vacía, lo hallado se elige solo (un equipo fuera del catálogo
+ * se busca sin elegir nada); con sugerencias del catálogo a la vista, entra
+ * primero en la lista y la persona elige.
  */
 async function ejecutarBusqueda(p: PanelBuscador, forzarWeb = false): Promise<void> {
   const texto = p.input.value.trim();
-  const t = textosDe(idiomaActual).config;
+  const paso = pasoLocal(p.kind, texto);
+  const locales = paso.explorando ? [] : paso.resultados;
 
   if (!forzarWeb) {
-    const locales = buscarLocal(p.kind, texto, '');
-    const explorando = texto === '';
-    if (explorando || locales.length > 0) {
-      mostrarPanelBuscador(p, modeloListaResultados(locales, p.kind, idiomaActual, !explorando, !explorando));
+    if (!paso.buscarEnInternet) {
+      mostrarPanelBuscador(p, modeloListaResultados(paso.resultados, p.kind, idiomaActual, !paso.explorando, !paso.explorando));
       return;
     }
-    mostrarPanelBuscador(p, modeloSinCoincidenciasLocales(idiomaActual));
+    mostrarPanelBuscador(p, modeloListaResultados(locales, p.kind, idiomaActual, true) + modeloBuscando(idiomaActual));
     programarBusquedaWebAutomatica(p);
     return;
   }
 
-  const { marca, modelo } = separarMarcaModelo(texto, p.kind);
-  if (modelo === '') {
-    // Nada tipeado (o sólo una marca reconocida, sin nada más): no hay
-    // modelo que buscar en la web, directo a la ficha manual.
-    mostrarPanelManual(p, t.buscarEstadoSinResultado, marca, modelo);
-    return;
-  }
-  if (location.protocol === 'file:') {
-    // Mismo guardia que ya usa enviarContacto: por file:// un fetch no
-    // falla de forma recuperable, la URL ni siquiera resuelve a un host.
-    mostrarPanelManual(p, t.buscarEstadoOffline, marca, modelo);
+  const prep = prepararBusquedaWeb(p.kind, texto, location.protocol);
+  if (prep.tipo === 'manual') {
+    mostrarPanelManual(p, textoEstadoBusqueda(prep.motivo, idiomaActual), prep.marca, prep.modelo, locales);
     return;
   }
   if (busquedaWebEnCurso.get(p.kind) === texto) return; // ya hay una búsqueda idéntica en vuelo
 
-  mostrarPanelBuscador(p, modeloEstadoBusqueda(t.buscarEstadoBuscandoWeb));
+  mostrarPanelBuscador(p, modeloListaResultados(locales, p.kind, idiomaActual, true) + modeloBuscando(idiomaActual));
   busquedaWebEnCurso.set(p.kind, texto);
   try {
-    const res = await fetch('/api/buscar-equipo', {
+    const res = await fetch(RUTA_BUSQUEDA_WEB, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ categoria: CATEGORIA_BUSQUEDA[p.kind], marca, modelo }),
+      body: JSON.stringify(prep.cuerpo),
     });
-    const datos = await res.json();
+    const datos: unknown = await res.json().catch(() => null); // un 404 viene sin cuerpo
+    const respuesta = interpretarRespuestaWeb(datos, res.status);
     if (p.input.value.trim() !== texto) return; // el usuario ya tipeó otra cosa: esta respuesta quedó obsoleta
-    if (datos.ok) {
-      registrarEquipo(datos.equipo);
-      elegirEquipoEncontrado(p, datos.equipo.id, datos.equipo.nombre);
+    if (respuesta.tipo === 'encontrado') {
+      registrarEquipo(respuesta.equipo);
+      if (locales.length === 0) elegirEquipoEncontrado(p, respuesta.equipo.id, respuesta.equipo.nombre);
+      else mostrarPanelBuscador(p, modeloListaResultados(combinarResultados<EquipoCatalogo>(respuesta.equipo, locales), p.kind, idiomaActual, true));
     } else {
-      const textoPorCodigo: Record<string, string> = {
-        'region-restringida': t.buscarEstadoRegionRestringida,
-        'cupo-agotado': t.buscarEstadoCupoAgotado,
-        'sin-resultado': t.buscarEstadoSinResultado,
-        'datos-insuficientes': t.buscarEstadoSinResultado,
-      };
-      mostrarPanelManual(p, textoPorCodigo[datos.codigo] ?? t.buscarEstadoError, marca, modelo);
+      mostrarPanelManual(p, textoEstadoBusqueda(respuesta.motivo, idiomaActual), prep.marca, prep.modelo, locales);
     }
   } catch {
-    if (p.input.value.trim() === texto) mostrarPanelManual(p, t.buscarEstadoError, marca, modelo);
+    if (p.input.value.trim() === texto) mostrarPanelManual(p, textoEstadoBusqueda('error', idiomaActual), prep.marca, prep.modelo, locales);
   } finally {
     if (busquedaWebEnCurso.get(p.kind) === texto) busquedaWebEnCurso.delete(p.kind);
   }
@@ -761,7 +655,7 @@ function iniciarBuscadorEquipos(): void {
     // listener puesto directo en un botón se perdería en el primer repintado.
     p.panel.addEventListener('click', (ev) => {
       const target = ev.target as HTMLElement;
-      if (target.closest('.buscar-ninguno-web')) {
+      if (target.closest('.buscar-no-esta')) {
         cancelarBusquedaWebAutomatica(p.kind);
         void ejecutarBusqueda(p, true);
         return;
@@ -879,149 +773,13 @@ function setVistaPlano(vista: Vista): void {
   repintarPlano();
 }
 
-/** Arma el snapshot completo (potencia + veredicto + resumen) de UNA
- * disposición de parlantes, reusando la parte compartida ya calculada en
- * `ultimoAnalisis` — no recalcula carga/puente/recorrido/modos/
- * reverberación, sólo lo que sí depende de dónde están los parlantes.
- * `candadoAbierto` es el estado del candado CON el que se generó esta
- * `disposicion` (no se lee de `estado` acá para que un snapshot ya
- * congelado — "Análisis original" — nunca cambie de opinión si el usuario
- * sigue tocando el candado después). */
+/** El snapshot de UNA disposición (vista/analisis.ts, construirSnapshot),
+ * con el nivel y el género que tiene la pantalla en el momento de llamar —
+ * igual que cuando este cálculo vivía aquí. `candadoAbierto` es el estado del
+ * candado CON el que se generó esta `disposicion`, para que un snapshot ya
+ * congelado («Análisis original») nunca cambie de opinión. */
 function construirSnapshot(a: UltimoAnalisis, disposicion: DisposicionSala, candadoAbierto: boolean): SnapshotAnalisis {
-  const dimensionMayorSalaM = Math.max(a.sala.anchoM, a.sala.largoM, a.sala.altoM);
-  const resPot = evaluarPotencia(a.parlanteM, a.ampM, disposicion.distanciaEscuchaIzqM, disposicion.distanciaEscuchaDerM, NIVEL_MOTOR[estado.lvl], dimensionMayorSalaM);
-  const mPot = modeloPotencia(a.spk, a.amp, resPot, disposicion.distanciaEscuchaM, a.nivelTexto, a.picoObjetivo, estado.genero, idiomaActual);
-
-  // Cruce geometría↔modo: depende de dónde cae el punto dulce en ESTA
-  // disposición, así que se recalcula por snapshot (como potencia), no una
-  // sola vez por "Analizar" como resModos (que sólo mira dimensiones).
-  const resNuloEscucha = evaluarNuloEscucha(a.sala, disposicion.puntoDulce.y);
-
-  // Acoplamiento modal del PARLANTE (Cambio 2): se evalúa por canal (izq/
-  // der pueden estar a distinta profundidad con arrastre independiente) y
-  // se muestra/propaga el peor de los dos — comparar por el producto máximo
-  // de cada canal alcanza para elegir el correcto: la severidad es
-  // monótona en ese máximo (un único umbral global), así que el canal con
-  // mayor producto siempre determina la severidad combinada correcta sin
-  // necesidad de combinarlas aparte.
-  const resAcopIzq = evaluarAcoplamientoModal(a.sala, disposicion.parlanteIzq.y, disposicion.puntoDulce.y);
-  const resAcopDer = evaluarAcoplamientoModal(a.sala, disposicion.parlanteDer.y, disposicion.puntoDulce.y);
-  const maxProdIzq = Math.max(...resAcopIzq.modos.map((m) => m.producto));
-  const maxProdDer = Math.max(...resAcopDer.modos.map((m) => m.producto));
-  const resAcoplamiento = maxProdIzq >= maxProdDer ? resAcopIzq : resAcopDer;
-
-  const mModos = modeloModos(a.resModos, resNuloEscucha, resAcoplamiento, idiomaActual);
-  const severidadModosCombinada: 'ok' | 'warn' = a.resModos.severidad === 'warn' || resNuloEscucha.severidad === 'warn' ? 'warn' : 'ok';
-
-  // Filtro peine por reflexión (Cambio 3) y triángulo de escucha —
-  // asimetría + ángulo (Cambio 4): las dos dependen de la disposición
-  // completa (parlantes Y punto dulce), así que se recalculan por
-  // snapshot, igual que potencia/modos.
-  const resFiltroPeine = evaluarFiltroPeine(disposicion, a.materiales);
-  const mFiltroPeine = modeloFiltroPeine(resFiltroPeine, idiomaActual);
-  const filtroPeineSeveridad: 'ok' | 'warn' = resFiltroPeine.some((r) => r.severidad === 'warn') ? 'warn' : 'ok';
-
-  const resAsimetria = evaluarAsimetria(disposicion);
-  const resAngulo = evaluarAnguloEscucha(disposicion);
-  const asimetriaSeveridad: 'ok' | 'warn' = resAsimetria.some((r) => r.severidad === 'warn') ? 'warn' : 'ok';
-  const mTriangulo = modeloTrianguloEscucha(resAsimetria, resAngulo, resPot.diferenciaCanalesDb, idiomaActual);
-
-  // "Veredicto" + tres estados — la única evaluación de conjunto del sitio
-  // (ver CLAUDE.md). Depende de resPot/mModos (calculados arriba, propios
-  // de este snapshot) además de los componentes posición-independientes de
-  // `a`, así que se recalcula por snapshot igual que potencia/modos.
-  const veredicto = calcularVeredicto({
-    potencia: resPot.severidad,
-    carga: a.resCarga.severidad,
-    amortiguamiento: a.resAmortiguamiento.severidad,
-    puenteStreamer: a.resPuenteStreamer ? a.resPuenteStreamer.severidad : null,
-    recorridoStreamer: a.resRecorridoStreamer ? a.resRecorridoStreamer.severidad : null,
-    puenteDac: a.resPuenteDac ? a.resPuenteDac.severidad : null,
-    recorridoDac: a.resRecorridoDac ? a.resRecorridoDac.severidad : null,
-    modos: severidadModosCombinada,
-    reverberacion: a.resReverb.severidad,
-    acoplamientoModal: resAcoplamiento.severidad,
-    filtroPeine: filtroPeineSeveridad,
-    asimetria: asimetriaSeveridad,
-    anguloEscucha: resAngulo.severidad,
-  });
-  const mVeredicto = modeloVeredicto(
-    veredicto,
-    {
-      mPot,
-      mCarga: a.mCarga,
-      mAmortiguamiento: a.mAmortiguamiento,
-      mPuenteStreamer: a.mPuenteStreamer,
-      mRecorridoStreamer: a.mRecorridoStreamer,
-      mPuenteDac: a.mPuenteDac,
-      mRecorridoDac: a.mRecorridoDac,
-      mModos,
-      mReverb: a.mReverb,
-      mFiltroPeine,
-      mTriangulo,
-    },
-    idiomaActual
-  );
-
-  const t = textosDe(idiomaActual);
-  const nombreComponente = t.motor.componentes.nombre;
-  const componentesResumen: ComponenteResumen[] = [
-    {
-      nombre: nombreComponente.potencia,
-      verdictoClase: mPot.verdictoClase,
-      verdictoTexto: mPot.verdictoTexto,
-      detalle: `${numConSigno(resPot.margenDb, 1, idiomaActual)} dB`,
-      avisoHtml: mPot.avisoHtml,
-    },
-    { nombre: nombreComponente.carga, verdictoClase: a.mCarga.verdictoClase, verdictoTexto: a.mCarga.verdictoTexto, avisoHtml: a.mCarga.avisoHtml },
-    {
-      nombre: t.motor.amortiguamiento.nombreCorto,
-      verdictoClase: a.mAmortiguamiento.verdictoClase,
-      verdictoTexto: a.mAmortiguamiento.verdictoTexto,
-      avisoHtml: a.mAmortiguamiento.avisoHtml,
-    },
-    { nombre: nombreComponente.modos, verdictoClase: mModos.verdictoClase, verdictoTexto: mModos.verdictoTexto, avisoHtml: mModos.sugerenciaHtml },
-    { nombre: nombreComponente.filtroPeine, verdictoClase: mFiltroPeine.verdictoClase, verdictoTexto: mFiltroPeine.verdictoTexto, avisoHtml: mFiltroPeine.avisoHtml },
-    { nombre: nombreComponente.trianguloEscucha, verdictoClase: mTriangulo.verdictoClase, verdictoTexto: mTriangulo.verdictoTexto, avisoHtml: mTriangulo.avisoHtml },
-  ];
-  if (a.mPuenteStreamer && a.resPuenteStreamer) {
-    componentesResumen.push({
-      nombre: nombreComponente.puenteStreamer,
-      verdictoClase: a.mPuenteStreamer.verdictoClase,
-      verdictoTexto: a.mPuenteStreamer.verdictoTexto,
-      detalle: a.resPuenteStreamer.ratioZ !== null ? `ratioZ ${num(a.resPuenteStreamer.ratioZ, 1, idiomaActual)}×` : undefined,
-      avisoHtml: a.mPuenteStreamer.avisoHtml,
-    });
-  }
-  if (a.mRecorridoStreamer && a.resRecorridoStreamer) {
-    componentesResumen.push({
-      nombre: nombreComponente.recorridoStreamer,
-      verdictoClase: a.mRecorridoStreamer.verdictoClase,
-      verdictoTexto: a.mRecorridoStreamer.verdictoTexto,
-      detalle: a.resRecorridoStreamer.margenV !== null ? `${num(a.resRecorridoStreamer.margenV, 1, idiomaActual)}×` : undefined,
-      avisoHtml: a.mRecorridoStreamer.avisoHtml,
-    });
-  }
-  if (a.mPuenteDac && a.resPuenteDac) {
-    componentesResumen.push({
-      nombre: nombreComponente.puenteDac,
-      verdictoClase: a.mPuenteDac.verdictoClase,
-      verdictoTexto: a.mPuenteDac.verdictoTexto,
-      detalle: a.resPuenteDac.ratioZ !== null ? `ratioZ ${num(a.resPuenteDac.ratioZ, 1, idiomaActual)}×` : undefined,
-      avisoHtml: a.mPuenteDac.avisoHtml,
-    });
-  }
-  if (a.mRecorridoDac && a.resRecorridoDac) {
-    componentesResumen.push({
-      nombre: nombreComponente.recorridoDac,
-      verdictoClase: a.mRecorridoDac.verdictoClase,
-      verdictoTexto: a.mRecorridoDac.verdictoTexto,
-      detalle: a.resRecorridoDac.margenV !== null ? `${num(a.resRecorridoDac.margenV, 1, idiomaActual)}×` : undefined,
-      avisoHtml: a.mRecorridoDac.avisoHtml,
-    });
-  }
-
-  return { disposicion, resPot, mPot, resNuloEscucha, resAcoplamiento, mModos, mFiltroPeine, mTriangulo, veredicto, mVeredicto, componentesResumen, candadoAbierto };
+  return construirSnapshotAnalisis(a, disposicion, candadoAbierto, estado.lvl, estado.genero, idiomaActual);
 }
 
 /** Pinta un snapshot completo — potencia, "La cadena", "Sala", veredicto,
@@ -1073,8 +831,8 @@ function pintarSnapshot(a: UltimoAnalisis, snap: SnapshotAnalisis): void {
   const resumenFinal = modeloResumenFinal(snap.componentesResumen, snap.mVeredicto, idiomaActual);
 
   pintarModos(snap.mModos, datoModos(a, snap.resNuloEscucha, snap.resAcoplamiento));
-  pintarFiltroPeine(snap.mFiltroPeine, datoFiltroPeine(evaluarFiltroPeine(snap.disposicion, a.materiales)));
-  pintarTrianguloEscucha(snap.mTriangulo, datoTriangulo(evaluarAnguloEscucha(snap.disposicion)));
+  pintarFiltroPeine(snap.mFiltroPeine, datoFiltroPeine(snap.resFiltroPeine));
+  pintarTrianguloEscucha(snap.mTriangulo, datoTriangulo(snap.resAngulo));
   pintarVeredicto(snap.mVeredicto);
   pintarRecomendacionesTop(modeloRecomendacionesTop(snap.componentesResumen, idiomaActual));
   pintarNotaSinDatos(modeloNotaSinDatos(snap.componentesResumen, idiomaActual));
@@ -1316,60 +1074,9 @@ function recalcular(): void {
 function renderizarResultado(): void {
   if (!estado.spk || !estado.amp) return;
 
-  const spk = buscarParlante(estado.spk);
-  const amp = buscarAmplificador(estado.amp);
-  const streamer = estado.streamer ? buscarFuente(estado.streamer) : null;
-  const dac = estado.dac ? buscarFuente(estado.dac) : null;
-
-  const parlanteM = parlanteDelCatalogo(spk, idiomaActual);
-  const ampM = amplificadorDelCatalogo(amp, idiomaActual);
-
   const sala: Sala = { anchoM: estado.W, largoM: estado.L, altoM: estado.H };
   const t = textosDe(idiomaActual);
-  const nivelTexto = nivelTextoDe(estado.lvl, idiomaActual);
-  const picoObjetivo = PICO_OBJETIVO_DB[NIVEL_MOTOR[estado.lvl]];
-
-  const resCarga = evaluarCarga(parlanteM, ampM);
-  const mCarga = modeloCarga(spk, amp, resCarga, idiomaActual);
-  pintarCarga(mCarga, datoCarga(resCarga, spk));
-
-  // Igual que resCarga: no depende de la disposición de parlantes, sólo
-  // del equipo elegido — se calcula una sola vez por "Analizar".
-  const resAmortiguamiento = evaluarAmortiguamiento(parlanteM, ampM);
-  const mAmortiguamiento = modeloAmortiguamiento(resAmortiguamiento, idiomaActual);
-  pintarAmortiguamiento(mAmortiguamiento, datoAmortiguamiento(resAmortiguamiento));
-
-  let resPuenteStreamer: ResultadoPuenteImpedancias | null = null;
-  let resRecorridoStreamer: ResultadoRecorridoVolumen | null = null;
-  let mPuenteStreamer: ReturnType<typeof modeloPuente> | null = null;
-  let mRecorridoStreamer: ReturnType<typeof modeloRecorrido> | null = null;
-  if (streamer) {
-    const streamerM = fuenteDelCatalogo(streamer, idiomaActual);
-    resPuenteStreamer = evaluarPuenteImpedancias(streamerM, ampM);
-    resRecorridoStreamer = evaluarRecorridoVolumen(streamerM, ampM);
-    mPuenteStreamer = modeloPuente(streamer, amp, resPuenteStreamer, idiomaActual);
-    mRecorridoStreamer = modeloRecorrido(streamer, amp, resRecorridoStreamer, idiomaActual);
-    pintarGanancia('streamer', mPuenteStreamer, mRecorridoStreamer, datoPuente(resPuenteStreamer), datoRecorrido(resRecorridoStreamer));
-  } else {
-    pintarGanancia('streamer', null, null, '—', '—');
-  }
-
-  let resPuenteDac: ResultadoPuenteImpedancias | null = null;
-  let resRecorridoDac: ResultadoRecorridoVolumen | null = null;
-  let mPuenteDac: ReturnType<typeof modeloPuente> | null = null;
-  let mRecorridoDac: ReturnType<typeof modeloRecorrido> | null = null;
-  if (dac) {
-    const dacM = fuenteDelCatalogo(dac, idiomaActual);
-    resPuenteDac = evaluarPuenteImpedancias(dacM, ampM);
-    resRecorridoDac = evaluarRecorridoVolumen(dacM, ampM);
-    mPuenteDac = modeloPuente(dac, amp, resPuenteDac, idiomaActual);
-    mRecorridoDac = modeloRecorrido(dac, amp, resRecorridoDac, idiomaActual);
-    pintarGanancia('dac', mPuenteDac, mRecorridoDac, datoPuente(resPuenteDac), datoRecorrido(resRecorridoDac));
-  } else {
-    pintarGanancia('dac', null, null, '—', '—');
-  }
-
-  const materiales = {
+  const materiales: Materiales = {
     muroFrontal: estado.muroFrontal,
     muroPosterior: estado.muroPosterior,
     muroIzquierdo: estado.muroIzquierdo,
@@ -1377,68 +1084,46 @@ function renderizarResultado(): void {
     piso: estado.piso,
     techo: estado.techo,
   };
-  const murosVista: MurosVista = {
-    frontal: materiales.muroFrontal,
-    posterior: materiales.muroPosterior,
-    izquierdo: materiales.muroIzquierdo,
-    derecho: materiales.muroDerecho,
-  };
+  // El cálculo (vista/analisis.ts) es el mismo que usa la sala 3D; aquí sólo
+  // se pinta, en el mismo orden de siempre.
+  const a = analizarCompartido(
+    {
+      spk: buscarParlante(estado.spk),
+      amp: buscarAmplificador(estado.amp),
+      streamer: estado.streamer ? buscarFuente(estado.streamer) : null,
+      dac: estado.dac ? buscarFuente(estado.dac) : null,
+      sala,
+      materiales,
+      lvl: estado.lvl,
+    },
+    idiomaActual
+  );
 
-  // resReverb primero: evaluarModos necesita su frecuencia de Schroeder
-  // como techo dinámico de listado (ver modos.ts, techoModosDesdeSchroeder)
-  // para que la región que "Modos de sala" cubre y la región donde
-  // "Reverberación" empieza a ser válida queden contiguas, sin hueco.
-  const resReverb = evaluarReverberacion(sala, materiales);
-  const mReverb = modeloReverberacion(resReverb, materiales, idiomaActual);
-  pintarReverberacion(mReverb, datoReverberacion(resReverb));
+  pintarCarga(a.mCarga, datoCarga(a.resCarga, a.spk));
+  pintarAmortiguamiento(a.mAmortiguamiento, datoAmortiguamiento(a.resAmortiguamiento));
+  if (a.mPuenteStreamer && a.mRecorridoStreamer && a.resPuenteStreamer && a.resRecorridoStreamer) {
+    pintarGanancia('streamer', a.mPuenteStreamer, a.mRecorridoStreamer, datoPuente(a.resPuenteStreamer), datoRecorrido(a.resRecorridoStreamer));
+  } else {
+    pintarGanancia('streamer', null, null, '—', '—');
+  }
+  if (a.mPuenteDac && a.mRecorridoDac && a.resPuenteDac && a.resRecorridoDac) {
+    pintarGanancia('dac', a.mPuenteDac, a.mRecorridoDac, datoPuente(a.resPuenteDac), datoRecorrido(a.resRecorridoDac));
+  } else {
+    pintarGanancia('dac', null, null, '—', '—');
+  }
+  pintarReverberacion(a.mReverb, datoReverberacion(a.resReverb));
 
-  // resModos sólo depende de las dimensiones — se calcula una vez acá,
-  // como el resto de ultimoAnalisis. El veredicto/pintado de la tarjeta
-  // "Modos de sala" se recalcula por snapshot (construirSnapshot/
-  // pintarSnapshot) porque ahora también depende de dónde cae el punto
-  // dulce (evaluarNuloEscucha) — ver SnapshotAnalisis.mModos.
-  const techoModosHz = techoModosDesdeSchroeder(resReverb.frecuenciaSchroederHz);
-  const resModos = evaluarModos(sala, techoModosHz);
-  pintarCurvasModales(construirCurvasModalesSvg(sala, resModos.agrupados, idiomaActual), t.motor.modos.curvasCaption);
-  // Mismos modos, dibujados como marcas por eje en "Lectura general": sólo
-  // depende de las dimensiones, así que se pinta una vez por Analizar.
-  pintarGraficoModos(construirGraficoModosSvg(resModos.modos, resModos.agrupados, idiomaActual));
+  // Los modos (sólo dependen de las dimensiones) se dibujan una vez por
+  // Analizar: curvas, marcas por eje en "Lectura general" y la lista de
+  // tangenciales/oblicuos — esta última, calculada SIN severidad (ver cabecera
+  // de modos.ts): no entra a ningún veredicto, con el mismo techo que la lista
+  // de axiales.
+  pintarCurvasModales(construirCurvasModalesSvg(sala, a.resModos.agrupados, idiomaActual), t.motor.modos.curvasCaption);
+  pintarGraficoModos(construirGraficoModosSvg(a.resModos.modos, a.resModos.agrupados, idiomaActual));
+  const resModos3D = evaluarModos3D(sala, a.techoModosHz);
+  pintarModos3D(modeloModos3D(resModos3D, a.techoModosHz, idiomaActual));
 
-  // Modos tangenciales/oblicuos — calculado, SIN severidad (ver cabecera de
-  // modos.ts): no entra a ningún veredicto, así que no hace falta pasar por
-  // ultimoAnalisis/snapshot; se recalcula aquí mismo, mismo techo que la
-  // lista de axiales, igual que pintarCurvasModales/pintarGraficoModos.
-  const resModos3D = evaluarModos3D(sala, techoModosHz);
-  pintarModos3D(modeloModos3D(resModos3D, techoModosHz, idiomaActual));
-
-  ultimoAnalisis = {
-    sala,
-    spk,
-    amp,
-    parlanteM,
-    ampM,
-    streamer,
-    dac,
-    resCarga,
-    mCarga,
-    resAmortiguamiento,
-    mAmortiguamiento,
-    resPuenteStreamer,
-    mPuenteStreamer,
-    resRecorridoStreamer,
-    mRecorridoStreamer,
-    resPuenteDac,
-    mPuenteDac,
-    resRecorridoDac,
-    mRecorridoDac,
-    resModos,
-    resReverb,
-    mReverb,
-    materiales,
-    murosVista,
-    nivelTexto,
-    picoObjetivo,
-  };
+  ultimoAnalisis = a;
 
   configAnalizada = configDesdeEstado(estado);
 

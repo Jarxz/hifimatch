@@ -162,7 +162,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   const tavilyKey = process.env.TAVILY_API_KEY;
   if (!redisUrl || !redisToken || !geminiKey || !tavilyKey) {
     console.error('api/buscar-equipo: faltan variables de entorno (UPSTASH_REDIS_REST_URL/TOKEN, GEMINI_API_KEY, TAVILY_API_KEY)');
-    res.status(500).json({ ok: false, codigo: 'error-servidor' });
+    // Sin claves (las versiones de prueba de Vercel no las tienen): la web
+    // lo dice como «no disponible», no como un error.
+    res.status(503).json({ ok: false, codigo: 'no-disponible' });
     return;
   }
 

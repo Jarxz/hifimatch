@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { modeloListaResultados, modeloEstadoBusqueda, modeloPanelManual, modeloSinCoincidenciasLocales } from './resultadosBusqueda.ts';
+import { modeloListaResultados, modeloEstadoBusqueda, modeloPanelManual, modeloBuscando } from './resultadosBusqueda.ts';
+import { construirParlanteWeb } from '../../../../packages/buscador/src/buscador.ts';
 import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
 
 test('modeloListaResultados: lista vacía devuelve string vacío, nunca un contenedor sin filas', () => {
@@ -53,41 +54,52 @@ test('modeloListaResultados: escapa caracteres HTML de marca/nombre (equipo web 
   assert.ok(html.includes('&lt;script&gt;'), html);
 });
 
-test('modeloListaResultados: mostrarBuscarWeb=false (default) no agrega el botón de saltar al catálogo local', () => {
+// Un solo buscador (pedido del dueño, 2026-12-27): ningún texto separa
+// «catálogo» de «web» como dos lugares; lo hallado en internet entra en la
+// misma lista, marcado como no revisado.
+test('modeloListaResultados: sin mostrarNoEsta (default) no agrega el botón «Mi equipo no está en la lista»', () => {
   const kef = CATALOGO.parlantes.find((p) => p.id === 'kef-ls50-meta')!;
   const html = modeloListaResultados([kef], 'spk', 'es', true);
-  assert.ok(!html.includes('buscar-ninguno-web'), html);
+  assert.ok(!html.includes('buscar-no-esta'), html);
 });
 
-test('modeloListaResultados: mostrarBuscarWeb=true agrega el botón "ninguno de estos" — Fuse.js encuentra un candidato local parecido pero no bloquea la búsqueda web', () => {
+test('modeloListaResultados: con mostrarNoEsta, un solo botón que no habla de catálogo ni de web', () => {
   const kef = CATALOGO.parlantes.find((p) => p.id === 'kef-ls50-meta')!;
   const html = modeloListaResultados([kef], 'spk', 'es', true, true);
-  assert.ok(html.includes('buscar-ninguno-web'), html);
-  assert.ok(html.includes('Ninguno de estos'), html);
+  assert.ok(html.includes('buscar-no-esta'), html);
+  assert.ok(html.includes('Mi equipo no está en la lista'), html);
+  assert.ok(!/web|catálogo/i.test(html.slice(html.indexOf('buscar-no-esta'))), html);
 });
 
-test('modeloListaResultados: mostrarBuscarWeb=true en inglés, sin mezclar idiomas', () => {
+test('modeloListaResultados: el botón en inglés, sin mezclar idiomas', () => {
   const kef = CATALOGO.parlantes.find((p) => p.id === 'kef-ls50-meta')!;
   const html = modeloListaResultados([kef], 'spk', 'en', true, true);
-  assert.ok(html.includes('None of these'), html);
-  assert.ok(!html.includes('Ninguno'), html);
+  assert.ok(html.includes("My model isn't on the list"), html);
+  assert.ok(!html.includes('Mi equipo'), html);
 });
 
-test('modeloSinCoincidenciasLocales: declara que no hay coincidencias en el catálogo curado, con un solo botón para pasar a la web', () => {
-  const html = modeloSinCoincidenciasLocales('es');
-  assert.ok(html.includes('Sin coincidencias en el catálogo curado'), html);
-  assert.ok(html.includes('buscar-ninguno-web'), 'reusa la misma clase que el listener delegado de main.ts ya maneja');
-  assert.ok(html.includes('Ninguno de estos'), html);
+test('modeloListaResultados: lo hallado en internet entra en la misma lista, marcado como no revisado', () => {
+  const kef = CATALOGO.parlantes.find((p) => p.id === 'kef-ls50-meta')!;
+  const web = construirParlanteWeb('ProAc', 'Response DB3', { sensibilidadDb: 86, impedanciaNominalOhm: 8, impedanciaMinOhm: null, potenciaRecMinW: null, potenciaRecMaxW: null }, 'https://example.com/proac');
+  const es = modeloListaResultados([web, kef], 'spk', 'es', true);
+  assert.ok(es.indexOf(web.id) < es.indexOf('kef-ls50-meta'), 'lo hallado va primero');
+  assert.equal((es.match(/ri-origen/g) ?? []).length, 1, 'sólo la fila de internet lleva la marca');
+  assert.ok(es.includes('Hallado en internet · sin revisar'), es);
+  const en = modeloListaResultados([web], 'spk', 'en', true);
+  assert.ok(en.includes('Found online · not reviewed'), en);
 });
 
-test('modeloSinCoincidenciasLocales en inglés: sin mezclar idiomas', () => {
-  const html = modeloSinCoincidenciasLocales('en');
-  assert.ok(html.includes('No matches in the curated catalog'), html);
-  assert.ok(!html.includes('coincidencias'), html);
+test('modeloBuscando: mientras busca, un solo aviso que no separa catálogo de web, en los dos idiomas', () => {
+  const es = modeloBuscando('es');
+  assert.ok(es.includes('Buscando tu equipo…'), es);
+  assert.ok(!/web|catálogo/i.test(es), es);
+  const en = modeloBuscando('en');
+  assert.ok(en.includes('Searching for your model…'), en);
+  assert.ok(!/web|catalog/i.test(en), en);
 });
 
 test('modeloEstadoBusqueda: envuelve el texto ya redactado sin modificarlo', () => {
-  assert.equal(modeloEstadoBusqueda('Buscando en la web…'), '<p class="resultado-estado">Buscando en la web…</p>');
+  assert.equal(modeloEstadoBusqueda('Buscando tu equipo…'), '<p class="resultado-estado">Buscando tu equipo…</p>');
 });
 
 test('modeloPanelManual: parlante NUNCA pide sensibilidad/impedancia a mano — esos números los entrega el buscador, no el usuario', () => {
@@ -111,6 +123,26 @@ test('modeloPanelManual: streamer/dac no piden ningún campo numérico — sólo
   assert.ok(!streamer.includes('<input'));
   assert.ok(!dac.includes('<input'));
 });
+test('modeloPanelManual sin «Avisar al sitio» (la sala 3D no tiene ese formulario): streamer/DAC conservan «usar sin datos»', () => {
+  const spk = modeloPanelManual('spk', 'es', false);
+  assert.ok(!spk.includes('manual-solicitar-alta'), spk);
+  assert.ok(spk.includes('manual-intro'), 'el aviso de que no se encontró sigue ahí');
+  const dac = modeloPanelManual('dac', 'es', false);
+  assert.ok(dac.includes('manual-usar-sin-datos'));
+  assert.ok(!dac.includes('manual-solicitar-alta'));
+});
+
+test('modeloListaResultados con etiquetas: cada fila lleva las suyas, con su tono; sin etiquetas, nada', () => {
+  const kef = CATALOGO.parlantes.find((p) => p.id === 'kef-ls50-meta')!;
+  const conEtiquetas = modeloListaResultados([kef], 'spk', 'es', true, false, () => [
+    { texto: 'Potencia con margen', tono: 'ok' },
+    { texto: 'Acople <sin> datos', tono: 'sin-datos' },
+  ]);
+  assert.ok(conEtiquetas.includes('<span class="ri-etiqueta tono-ok">Potencia con margen</span>'), conEtiquetas);
+  assert.ok(conEtiquetas.includes('<span class="ri-etiqueta tono-sin-datos">Acople &lt;sin&gt; datos</span>'), 'el texto se escapa');
+  assert.ok(!modeloListaResultados([kef], 'spk', 'es', true).includes('ri-etiqueta'));
+});
+
 test('modeloPanelManual en inglés: textos en inglés, sin mezclar idiomas, sin campos numéricos', () => {
   const html = modeloPanelManual('spk', 'en');
   assert.ok(html.includes("couldn't be retrieved automatically"));

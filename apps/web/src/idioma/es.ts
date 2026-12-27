@@ -38,7 +38,7 @@ type CodigoRespuestaMensajes = CodigoMensaje | 'limite-alcanzado' | 'metodo-inva
  * (los que no tienen un `nombreCorto` directo en su propia tarjeta, ver
  * `motor.amortiguamiento.nombreCorto`) — usados por "Qué conviene hacer" y
  * el resumen del informe (main.ts, `construirSnapshot`). No es un tipo del
- * motor: es puramente de qué componentes necesitan una etiqueta acá.
+ * motor: es puramente de qué componentes necesitan una etiqueta aquí.
  * Reverberación no está: desde que el RT60 estimado dejó de emitir
  * veredicto (siempre "sin-datos"/dim), ya no entra a `componentesResumen`
  * — mostrarlo ahí con el texto genérico de "falta el dato del fabricante"
@@ -286,7 +286,7 @@ export const es = {
     pcDatosDesc:
       'Cada especificación lleva su fuente y su nivel de confianza. Si un dato falta, el análisis lo declara como «sin datos»: nunca se rellena en silencio ni cuenta como aprobado.',
     pcDatosNota:
-      'Un equipo fuera del catálogo se puede buscar en la web: entra siempre con confianza baja y su fuente a la vista.',
+      'Si tu equipo no está en el catálogo, el buscador lo busca solo en internet: entra siempre con confianza baja y su fuente a la vista.',
     pcProbarEjemplo: 'Probar un ejemplo',
     pcMasGuia: 'Más en la guía',
   },
@@ -411,19 +411,22 @@ export const es = {
     // o ficha manual — ver apps/web/src/main.ts y packages/buscador).
     notaNoCurado:
       'Hallado por búsqueda automática o ingresado a mano — no forma parte del catálogo curado del sitio: nadie lo revisó, y los datos pueden tener errores.',
-    // Un solo campo: marca y modelo juntos (ver separarMarcaModelo,
-    // datos/buscadorLocal.ts) — busca primero en el catálogo curado
-    // (Fuse.js, instantáneo) y, si no encuentra nada y el usuario deja
-    // de escribir, pasa sola a la búsqueda web.
+    // Un solo buscador (datos/busquedaEquipos.ts): marca y modelo en un solo
+    // campo y una sola lista; si el catálogo no tiene lo tipeado, la búsqueda
+    // en internet sigue sola al dejar de escribir y lo hallado se suma a la
+    // misma lista. Ningún texto separa «catálogo» de «web» como dos lugares.
     buscarPlaceholder: 'Marca y modelo',
-    buscarEstadoBuscandoWeb: 'Buscando en la web…',
+    buscarEstadoBuscando: 'Buscando tu equipo…',
     buscarEstadoOffline: 'Sin conexión (archivo local): la búsqueda automática no está disponible.',
+    buscarEstadoNoDisponible: 'La búsqueda en internet no está disponible en esta versión del sitio. Puedes ingresar los datos a mano.',
     buscarEstadoRegionRestringida: 'La búsqueda automática no está disponible en tu región.',
     buscarEstadoCupoAgotado: 'Se alcanzó el límite de búsquedas de hoy — vuelve mañana.',
     buscarEstadoSinResultado: 'No se encontró información confiable para ese equipo.',
     buscarEstadoError: 'Ocurrió un error al buscar.',
-    buscarSinCoincidenciasLocales: 'Sin coincidencias en el catálogo curado.',
-    buscarNingunoEsBuscarWeb: 'Ninguno de estos es mi equipo — buscar en la web',
+    buscarNoEstaEnLaLista: 'Mi equipo no está en la lista',
+    // Marca de una fila hallada en internet, dentro de la misma lista: su
+    // ficha dice de dónde salió y que nadie la revisó (confianza baja).
+    buscarOrigenWeb: 'Hallado en internet · sin revisar',
     // Sin campos numéricos para parlante/amplificador a propósito: la
     // sensibilidad, la impedancia y la potencia las entrega el buscador
     // (catálogo o web), nunca el usuario a mano.
@@ -496,7 +499,9 @@ export const es = {
     pcCambiarEquipo: 'Cambiar equipo ↗',
     pcQuitar: 'Quitar',
     pcSlotVacio: 'Encuentra un perfil para tu sistema.',
-    pcCatalogo: 'Catálogo',
+    // Rótulo de los diálogos de equipo: el buscador es uno solo (catálogo e
+    // internet en la misma lista), así que no dice «Catálogo».
+    pcDialogoEyebrow: 'Tu sistema',
     pcDialogoSpk: 'Selecciona parlantes',
     pcDialogoAmp: 'Selecciona amplificador',
     pcDialogoStreamer: 'Selecciona streamer',
@@ -754,17 +759,79 @@ export const es = {
   },
 
   // sala3d.html — página aparte (ADR-011, three.js no puede entrar al
-  // grafo de main.ts). Arrastrar un parlante, el asiento, el rack
-  // (amplificador+streamer+DAC) o la mesa; "Listo" vuelve al análisis con
-  // la posición nueva (ver sala3d/entrada.ts).
+  // grafo de main.ts). Sin consulta en la URL es el configurador en 3D
+  // (sala3d/configurador.ts): el sistema se arma dentro de la sala y el
+  // resultado del motor se ve en vivo. Con la consulta de «Mover en 3D» de la
+  // vista simple, sólo se arrastra y «Listo» vuelve al análisis
+  // (sala3d/moverDesdeSimple.ts, ADR-012).
   sala3d: {
-    titulo: 'The Hifi Match · Mover en 3D',
-    encabezado: 'Mover parlantes y asiento en 3D',
-    aviso: 'Arrastrar un parlante, el asiento, el rack (amplificador, streamer y DAC juntos) o la mesa prueba otra disposición. Al tocar «Listo» esa posición vuelve al análisis.',
-    sinWebgl: 'Este navegador no soporta WebGL.',
+    titulo: 'The Hifi Match · Tu sala en 3D',
+    tituloMover: 'The Hifi Match · Mover en 3D',
+    marcaSub: 'Tu sala en 3D',
+    vistaAria: 'Tu sala en 3D',
+    panelAria: 'Arma tu sistema',
+    seccionesAria: 'Partes del sistema',
+    herramientasAria: 'Vista de la sala',
+    vistaSimple: 'Vista simple',
+    otroIdioma: 'English',
+    cargando: 'Cargando tu sala…',
+    sinWebgl: 'Este navegador no pudo abrir la vista 3D. Prueba con Chrome o Safari actualizados, o usa la vista simple.',
+    botonLibre: 'Mover libre',
+    botonEjemplo: 'Ejemplo',
     botonPlanta: 'Planta',
     botonVer3d: 'Ver 3D',
     botonCentrar: 'Centrar',
+    seccionSala: 'Mi sala',
+    // Sólo para lectores de pantalla: la marca ✓ de una sección completa.
+    chipElegido: ' · elegido',
+    // Equipos: un solo buscador por equipo (datos/busquedaEquipos.ts).
+    fuente: 'Fuente',
+    buscarPlaceholder: 'Escribe marca o modelo',
+    cambiarPlaceholder: 'Cambiar por otro modelo',
+    buscarAria: {
+      spk: 'Buscar parlantes por marca o modelo',
+      amp: 'Buscar amplificador por marca o modelo',
+      dac: 'Buscar DAC por marca o modelo',
+      streamer: 'Buscar streamer por marca o modelo',
+    },
+    notaOpcional: 'Es opcional: sin él, el resultado se calcula con el resto del sistema.',
+    // En cada amplificador, lo que calcula el motor con los parlantes
+    // elegidos (potencia y acople eléctrico), nunca una afinidad de sonido.
+    ampSinParlantes: 'Elige primero los parlantes: así cada amplificador muestra lo que calcula el motor con ellos.',
+    ampPotencia: { ok: 'Potencia con margen', warn: 'Potencia justa', alert: 'Potencia insuficiente' },
+    ampAcople: { ok: 'Acople correcto', warn: 'Acople con reparos', alert: 'Acople en conflicto' },
+    ampAcopleSinDatos: 'Acople sin datos',
+    // Mi sala
+    frente: 'Frente',
+    fondo: 'Fondo',
+    alto: 'Alto',
+    abiertaHacia: 'La sala está abierta hacia',
+    abierta: { cerrada: 'Cerrada', atras: 'Atrás', izquierda: 'Izq.', derecha: 'Der.' },
+    abiertaAria: { cerrada: 'Cerrada', atras: 'Abierta hacia atrás', izquierda: 'Abierta hacia la izquierda', derecha: 'Abierta hacia la derecha' },
+    zonaAbierta: 'Zona abierta',
+    zonaAbiertaNota: 'La zona abierta sólo se dibuja: el cálculo usa la sala de las medidas de arriba.',
+    apoyo: 'Los parlantes van',
+    apoyoOpciones: { atril: 'En atriles', mueble: 'Sobre el mueble' },
+    asiento: 'Asiento',
+    asientoOpciones: { sillon: 'Sillón', sofa: 'Sofá' },
+    nivel: 'Volumen de escucha',
+    notaMover:
+      'Arrastra un parlante o el asiento: los parlantes se mueven en espejo y el asiento sobre el eje de la sala. Con «Mover libre» mueves cada objeto por separado, también el rack y la mesa.',
+    notaMoverLibre: 'Mover libre activo: cada objeto se mueve por separado.',
+    notaGestos: 'La vista gira con un dedo y se desplaza con dos dedos, con el botón derecho o con Mayús.',
+    // La frase sobre la sala: el veredicto del motor (motor.veredicto) en
+    // cuanto hay parlantes y amplificador; antes, lo que falta.
+    fraseSinEquipos: 'Elige tus parlantes y tu amplificador',
+    fraseSinEquiposSub: 'El resultado aparece aquí en cuanto estén los dos.',
+    fraseFaltaAmp: 'Ahora elige el amplificador',
+    fraseFaltaSpk: 'Ahora elige los parlantes',
+    fraseFaltaSub: 'Sin parlantes y amplificador, el motor no tiene qué calcular.',
+    /** Los grupos del veredicto dentro de la frase (la vista simple los nombra como sus tarjetas). */
+    grupoFrase: { potencia: 'la potencia', acopleElectrico: 'el acople eléctrico', sala: 'la sala' },
+    etiquetaAngulo: (p: { grados: string }): string => `${p.grados}°`,
+    // «Mover en 3D» desde la vista simple (ADR-012).
+    encabezado: 'Mover parlantes y asiento en 3D',
+    aviso: 'Arrastra un parlante, el asiento o el rack (amplificador, streamer y DAC juntos) para probar otra disposición. Al tocar «Listo», esa posición vuelve al análisis.',
     botonListo: 'Listo',
     noSoportadoTitulo: 'Vista 3D no disponible',
     noSoportadoCuerpo: 'Esta función necesita el sitio en línea — no funciona al abrir una copia descargada de la página directamente desde el disco.',
@@ -1316,7 +1383,7 @@ export const es = {
     // visible. Usarla siempre que se muestre una Confianza real del
     // catálogo; las menciones de confianza fijas/editoriales (ej. "sin
     // medición, confianza baja" en la regla de carga) van como texto
-    // literal en cada plantilla, no pasan por acá.
+    // literal en cada plantilla, no pasan por aquí.
     confianza: { alta: 'alta', media: 'media', baja: 'baja' } satisfies Record<Confianza, string>,
   },
 };

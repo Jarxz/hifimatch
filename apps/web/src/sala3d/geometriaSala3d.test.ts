@@ -163,3 +163,51 @@ test('construirDisposicionVisual: el rack no es un punto — con el centro apena
   assert.ok(v.streamer.posicion.x >= MARGEN_MURO_MIN_M - 1e-9, `streamer.posicion.x=${v.streamer.posicion.x} quedó antes del margen de pared`);
   assert.equal(Math.round(v.streamer.posicion.x * 1e6) / 1e6, MARGEN_MURO_MIN_M);
 });
+
+// ---- parlantes sobre el mueble: un solo mueble para parlantes y equipos ----
+
+const CON_EQUIPOS = {
+  amplificador: { presente: true, forma: FORMA_AMPLIFICADOR_POR_DEFECTO },
+  streamer: { presente: true, forma: FORMA_FUENTE_POR_DEFECTO },
+  dac: { presente: true, forma: FORMA_FUENTE_POR_DEFECTO },
+};
+const PARLANTE_ATRIL = { presente: true, forma: 'atril' as const };
+
+test('mueble: con los parlantes sobre el mueble, los equipos van en ese mueble, entre los dos parlantes, e ignoran la posición del rack', () => {
+  const v = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, apoyoParlantes: 'mueble' }, PARLANTE_ATRIL, PARLANTE_ATRIL, CON_EQUIPOS, { x: 0.9, y: 0.4 });
+  const medio = { x: (DISP.parlanteIzq.x + DISP.parlanteDer.x) / 2, y: (DISP.parlanteIzq.y + DISP.parlanteDer.y) / 2 };
+  assert.equal(v.mueble.visible, true);
+  assert.deepEqual(v.mueble.centro, medio);
+  assert.deepEqual(v.amplificador.posicion, medio);
+  assert.ok(Math.abs(v.mueble.anchoM - (Math.hypot(DISP.parlanteDer.x - DISP.parlanteIzq.x, DISP.parlanteDer.y - DISP.parlanteIzq.y) + 0.5)) < 1e-12);
+});
+
+test('mueble: streamer y DAC siguen el giro del mueble cuando los parlantes no están a la misma profundidad', () => {
+  const izq = { x: 1.0, y: 1.0 };
+  const der = { x: 2.6, y: 1.6 };
+  const disp = { ...DISP, parlanteIzq: izq, parlanteDer: der };
+  const v = construirDisposicionVisual(SALA, disp, { ...ESTADO_BASE, apoyoParlantes: 'mueble' }, PARLANTE_ATRIL, PARLANTE_ATRIL, CON_EQUIPOS);
+  const largo = Math.hypot(der.x - izq.x, der.y - izq.y);
+  const ux = (der.x - izq.x) / largo;
+  const uy = (der.y - izq.y) / largo;
+  const c = v.mueble.centro;
+  assert.ok(Math.abs(v.streamer.posicion.x - (c.x - ux * ANCLA_RACK_SEPARACION_M)) < 1e-12);
+  assert.ok(Math.abs(v.streamer.posicion.y - (c.y - uy * ANCLA_RACK_SEPARACION_M)) < 1e-12);
+  assert.ok(Math.abs(v.dac.posicion.x - (c.x + ux * ANCLA_RACK_SEPARACION_M)) < 1e-12);
+  assert.ok(Math.abs(v.dac.posicion.y - (c.y + uy * ANCLA_RACK_SEPARACION_M)) < 1e-12);
+  assert.ok(Math.abs(v.mueble.anguloRad - Math.atan2(der.y - izq.y, der.x - izq.x)) < 1e-12);
+});
+
+test('mueble: en atriles no hay mueble y los equipos vuelven al rack (su posición guardada se respeta)', () => {
+  const rack = { x: 0.9, y: 0.4 };
+  const v = construirDisposicionVisual(SALA, DISP, ESTADO_BASE, PARLANTE_ATRIL, PARLANTE_ATRIL, CON_EQUIPOS, rack);
+  assert.equal(v.mueble.visible, false);
+  assert.deepEqual(v.amplificador.posicion, rack);
+});
+
+test('mueble: un parlante de columna no se apoya en un mueble — sin mueble, los equipos quedan en el rack', () => {
+  const columna = { presente: true, forma: 'columna' as const };
+  const v = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, apoyoParlantes: 'mueble' }, columna, columna, CON_EQUIPOS);
+  assert.equal(v.mueble.visible, false);
+  assert.notDeepEqual(v.amplificador.posicion, v.mueble.centro);
+});

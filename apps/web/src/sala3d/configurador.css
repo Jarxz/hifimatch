@@ -1,0 +1,519 @@
+/*
+ * sala3d.html — el configurador en 3D con el aspecto de sala3d-prototipo.html
+ * (sala3d-especificacion.md: fondo negro, blancos y grises, acento arena
+ * #c9a26d). Hoja propia, no estilos.css: esta página no comparte la grilla
+ * de index.html. Letra del sitio (la CSP no admite fuentes externas).
+ */
+:root {
+  color-scheme: dark;
+  --bg: #070808;
+  --up: #121414;
+  --line: #2b2e2e;
+  --ink: #f1f0eb;
+  --dim: #a3a5a1;
+  --tan: #c9a26d;
+  --ok: #9fcfae;
+  --mid: #e6c07a;
+  --bad: #ec9a86;
+  --sala: #0b0c0c;
+  --sans: 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+[hidden] {
+  display: none !important;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.45 var(--sans);
+  overflow: hidden;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-height: 44px;
+  padding: 0 14px;
+}
+a {
+  color: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--tan);
+  outline-offset: 2px;
+}
+.oculto {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- la sala ---- */
+#app {
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+#vista {
+  position: relative;
+  overflow: hidden;
+  background: var(--sala);
+}
+#sala3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+.etiqueta {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: #070808cc;
+  border-radius: 6px;
+  padding: 1px 7px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#top {
+  position: absolute;
+  inset: 0 0 auto;
+  padding: 12px 16px 34px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  pointer-events: none;
+  background: linear-gradient(#0b0c0cd9, #0b0c0c00);
+}
+.marca-nombre {
+  pointer-events: auto;
+  display: inline-block;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+}
+.marca-nombre span {
+  color: var(--tan);
+}
+.marca p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--dim);
+}
+#tb {
+  display: flex;
+  gap: 8px;
+}
+#top button,
+#tools button {
+  pointer-events: auto;
+  background: #0b0c0ccc;
+  font-size: 14px;
+  white-space: nowrap;
+}
+#btn-libre[aria-pressed='true'] {
+  background: var(--tan);
+  color: #120d06;
+  border-color: var(--tan);
+}
+#tools {
+  position: absolute;
+  left: 16px;
+  top: 66px;
+  display: flex;
+  gap: 8px;
+}
+#tools button {
+  padding: 0 12px;
+}
+#frase {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 44px 16px 12px;
+  background: linear-gradient(#0b0c0c00, #0b0c0ce6 55%);
+  pointer-events: none;
+}
+#frase b {
+  display: block;
+  font-size: clamp(19px, 2.4vw, 28px);
+  font-weight: 400;
+  line-height: 1.15;
+  text-shadow: 0 1px 12px #000;
+  text-wrap: balance;
+}
+#frase small {
+  display: block;
+  font-size: 14px;
+  color: #c9cac6;
+  margin-top: 4px;
+  text-shadow: 0 1px 8px #000;
+}
+/* El color repite lo que dice la frase: nunca es la única señal. */
+#frase[data-tono='ok'] b::before,
+#frase[data-tono='warn'] b::before,
+#frase[data-tono='alert'] b::before {
+  content: '';
+  display: inline-block;
+  width: 0.42em;
+  height: 0.42em;
+  border-radius: 50%;
+  margin: 0 0.4em 0.12em 0;
+  vertical-align: middle;
+  background: var(--ok);
+}
+#frase[data-tono='warn'] b::before {
+  background: var(--mid);
+}
+#frase[data-tono='alert'] b::before {
+  background: var(--bad);
+}
+#sin-webgl {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 30px;
+  text-align: center;
+  color: var(--dim);
+}
+#sin-webgl p {
+  margin: 0;
+  max-width: 34ch;
+}
+#sin-webgl a {
+  color: var(--tan);
+}
+
+/* ---- el panel ---- */
+#panel {
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: min(46vh, 370px);
+}
+#chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 12px 16px 10px;
+  scrollbar-width: none;
+}
+.chip {
+  flex: none;
+  font-size: 14px;
+  border-radius: 22px;
+  color: var(--dim);
+}
+.chip[aria-pressed='true'] {
+  background: var(--ink);
+  color: #0a0a0a;
+  border-color: var(--ink);
+}
+.chip.on::after {
+  content: '✓';
+  margin-left: 7px;
+  color: var(--ok);
+}
+.chip.on[aria-pressed='true']::after {
+  color: #2c6b40;
+}
+#cuerpo {
+  overflow-y: auto;
+  padding: 2px 16px 18px;
+}
+#q {
+  width: 100%;
+  height: 48px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--up);
+  padding: 0 14px;
+}
+#q::placeholder {
+  color: #8b8d89;
+}
+.note {
+  font-size: 14px;
+  color: var(--dim);
+  margin: 10px 0;
+}
+.cur {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.cur b {
+  font-weight: 500;
+}
+.cur div > span {
+  display: block;
+  font-size: 14px;
+  color: var(--dim);
+}
+.cur .nota-web,
+.cur .fuente-web {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.cur .fuente-web a {
+  color: var(--tan);
+}
+.cur .quitar {
+  flex: none;
+}
+
+/* Lista de resultados (vista/resultadosBusqueda.ts). */
+.resultados-lista {
+  margin-top: 4px;
+}
+.resultado-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 11px 2px;
+}
+.resultado-item > * {
+  grid-column: 1;
+}
+.resultado-item .ri-marca {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.resultado-item .ri-nombre {
+  font-weight: 500;
+}
+.resultado-item:hover .ri-nombre {
+  color: var(--tan);
+}
+.resultado-item .ri-chips {
+  font-size: 13px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.resultado-item .ri-origen {
+  font-size: 12px;
+  font-style: italic;
+  color: var(--dim);
+}
+.resultado-item .ri-etiquetas {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 13px;
+  text-align: right;
+}
+.ri-etiqueta.tono-ok {
+  color: var(--ok);
+}
+.ri-etiqueta.tono-warn {
+  color: var(--mid);
+}
+.ri-etiqueta.tono-alert {
+  color: var(--bad);
+}
+.ri-etiqueta.tono-sin-datos {
+  color: var(--dim);
+}
+.resultado-estado {
+  font-size: 14px;
+  color: var(--dim);
+  margin: 10px 0;
+}
+.buscar-no-esta {
+  width: 100%;
+  margin-top: 10px;
+}
+.manual-form {
+  margin: 10px 0;
+}
+.manual-intro {
+  font-size: 14px;
+  color: var(--dim);
+  margin: 0 0 10px;
+}
+.manual-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Mi sala. */
+.row {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) 62px;
+  gap: 12px;
+  align-items: center;
+  min-height: 46px;
+}
+.row output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+input[type='range'] {
+  width: 100%;
+  height: 44px;
+  accent-color: var(--tan);
+  margin: 0;
+  background: none;
+}
+.lab {
+  margin: 14px 0 0;
+  font-size: 15px;
+}
+.seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.seg.dos {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.seg.cuatro {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.seg button {
+  font-size: 14px;
+  padding: 0 2px;
+}
+.seg button[aria-pressed='true'] {
+  border-color: var(--tan);
+  color: var(--tan);
+}
+.wide {
+  width: 100%;
+}
+.primario {
+  background: var(--tan);
+  color: #120d06;
+  border-color: var(--tan);
+  font-weight: 500;
+}
+#pie {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+#pie a,
+#pie button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--dim);
+}
+#pie button {
+  border: 0;
+  padding: 0;
+}
+#pie a:hover,
+#pie button:hover {
+  color: var(--ink);
+}
+
+/* «Mover en 3D» desde la vista simple: sólo arrastrar y volver. */
+.modo-mover #tb,
+.modo-mover #chips,
+.modo-mover #pie {
+  display: none;
+}
+.modo-mover #panel {
+  grid-template-rows: minmax(0, 1fr);
+}
+.modo-mover #cuerpo {
+  padding-top: 14px;
+}
+
+@media (max-width: 400px) {
+  #top {
+    gap: 8px;
+  }
+  .marca-nombre {
+    font-size: 14px;
+  }
+  #top button {
+    font-size: 13px;
+    padding: 0 10px;
+  }
+}
+@media (min-width: 820px) {
+  #app {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) 370px;
+  }
+  #panel {
+    height: 100%;
+    border-top: 0;
+    border-left: 1px solid var(--line);
+  }
+  #chips {
+    flex-wrap: wrap;
+    padding-top: 18px;
+  }
+  #frase {
+    padding: 50px 28px 26px;
+  }
+  #top {
+    padding: 18px 28px 34px;
+  }
+  #tools {
+    left: auto;
+    right: 28px;
+    top: 78px;
+    display: grid;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -1,74 +1,76 @@
 /**
- * Pegamento de DOM para la escena 3D (canvas real, `ResizeObserver`,
- * detección de WebGL, órbita de cámara con el puntero, arrastre de
- * parlantes/asiento/rack/mesa, botones "Planta ↔ Ver 3D" y "Centrar") —
- * impuro, no testeable con `node --test`; ver la sección de verificación
- * del plan de este incremento (Chrome real).
+ * Pegamento de DOM de la sala 3D: renderer, cámara de maqueta, gestos, muros
+ * que se ocultan, etiqueta del ángulo y la entrada animada de cada equipo
+ * (sala3d-especificacion.md: «Cámara», «Mover y mirar» y «Cómo entran los
+ * equipos»). Impuro: necesita WebGL real y se verifica en Chrome (ficha
+ * `sala3d`, «verificar»). Junto con `escenaSala3d.ts`, el único archivo que
+ * importa `three` (ADR-011).
  *
- * Arrastre: un parlante, el asiento, el rack (amplificador/streamer/DAC,
- * como un solo objeto) o la mesa se detecta con un raycaster contra los
- * objetos marcados `userData.arrastrable` (ver escenaSala3d.ts) y se mueve
- * intersectando el rayo del puntero con el plano y=0 (el piso) — funciona
- * en los dos modos de cámara (perspectiva y ortográfica: Raycaster.
- * setFromCamera soporta ambas, verificado contra el three.js instalado).
- * Si el pointerdown no toca ningún objeto marcado, se cae al comportamiento
- * de siempre (orbitar la cámara, sólo en modo 'orbital').
+ * Cámara: la de `sala3d-prototipo.html` (órbita a 0,62 rad de giro y de
+ * altura, lente de 36°, mirando desde el lado del asiento hacia los
+ * parlantes), con suavizado exponencial hacia un objetivo. Planta: cámara
+ * ortográfica cenital, girada 90° cuando la sala cabe mejor así.
  *
- * "Medidas" editables quedan afuera a propósito — ver sala3d.md sobre qué
- * sigue pendiente.
+ * Animaciones: cada una es función del tiempo transcurrido y se vuelve a
+ * aplicar sobre la escena vigente en cada cuadro, así una reconstrucción
+ * (mover un deslizador mientras cae un equipo) no la corta. Nunca bloquean:
+ * `terminarAnimaciones` deja todo en su posición final. Con «reducir
+ * movimiento», ni caída ni viaje de cámara.
  */
 import * as THREE from 'three';
-import { construirEscenaSala3d, crearCamaras, encuadrarOrtografica, ajustarAspectoPerspectiva } from './escenaSala3d.ts';
-import type { EscenaSala3d, CamarasSala3d } from './escenaSala3d.ts';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { construirEscenaSala3d, crearCamaras, crearIluminacion, liberarObjeto, liberarTexturasSala3d, ALTURA_CAIDA_M } from './escenaSala3d.ts';
+import type { EscenaSala3d, ExtrasEscena, ObjetivoArrastre, SlotEquipo } from './escenaSala3d.ts';
 import type { DisposicionVisualSala3d, LimitesSala } from './geometriaSala3d.ts';
 import type { Punto } from '../../../../packages/engine/src/sala.ts';
 
-/** Lo único que se puede arrastrar en esta escena — ver el tag
- * `userData.arrastrable` que pone escenaSala3d.ts en cada objeto. 'rack'
- * cubre amplificador/streamer/DAC: las tres mallas llevan ese mismo tag, así
- * que tocar cualquiera mueve al grupo entero (ver RefsMovibles en
- * escenaSala3d.ts). */
-export type ObjetivoArrastreSala3d = 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'rack' | 'mesa';
-
-export interface CallbacksArrastreSala3d {
-  /** `puntoM` ya está en el marco de sala.ts (x=ancho, y=profundidad) —
-   * quien llama decide qué disposición recalcular (ver entrada.ts);
-   * este módulo no sabe de `calcularDisposicionManual` ni de `Sala`. */
-  onArrastrar(objetivo: ObjetivoArrastreSala3d, puntoM: Punto): void;
-  onSoltar(): void;
-}
+export type { ObjetivoArrastre, SlotEquipo, ExtrasEscena, TonoResultado } from './escenaSala3d.ts';
+export type ModoCamara = 'vista3d' | 'planta';
 
 export interface ElementosSala3d {
+  /** El recuadro de la sala: de él sale el tamaño en píxeles. */
+  vista: HTMLElement;
   canvas: HTMLCanvasElement;
-  /** Define el tamaño en píxeles del lienzo (CSS, vía `aspect-ratio`) —
-   * el propio `<canvas>` no es fiable para esto antes del primer render. */
-  contenedor: HTMLElement;
-  botonModo: HTMLButtonElement;
-  botonCentrar: HTMLButtonElement;
-  avisoSinWebgl: HTMLElement;
+  /** Etiqueta HTML del ángulo de escucha, proyectada sobre el triángulo. */
+  etiquetaAngulo: HTMLElement;
 }
 
-export interface TextosSala3d {
-  botonPlanta: string;
-  botonVer3d: string;
+export interface CallbacksSala3d {
+  /** `puntoM` en el marco de sala.ts (x = ancho, y = profundidad desde el
+   * muro de los parlantes), con el desfase del agarre ya aplicado y SIN
+   * recortar: recorta quien llama (ficha `sala3d`, «recortar en el origen»). */
+  onArrastrar(objetivo: ObjetivoArrastre, puntoM: Punto): void;
+  onSoltar(objetivo: ObjetivoArrastre): void;
+  /** Un toque sin arrastre sobre un objeto. */
+  onTocar(objetivo: ObjetivoArrastre): void;
+  /** Cualquier toque o rueda sobre la sala, antes de interpretarlo. */
+  onInteraccion(): void;
+}
+
+export interface CambioEquipos {
+  /** Equipos recién elegidos: caen a su lugar. */
+  entran: readonly SlotEquipo[];
+  /** Equipos reemplazados o quitados: suben y se desvanecen. */
+  salen: readonly SlotEquipo[];
+  /** La cámara se acerca a este equipo; `null`, se queda donde está. */
+  enfocar: SlotEquipo | null;
 }
 
 export interface ControladorSala3d {
-  /** Reconstruye la escena entera a partir de una disposición nueva — ver
-   * `escenaSala3d.ts` sobre el alcance de "reconstrucción completa" en
-   * este incremento. Recentra sólo si cambiaron los límites de la sala
-   * (abrir/cerrar un lado cambia el encuadre; mover un equipo no). Usar al
-   * TERMINAR un arrastre (onSoltar), no en cada pointermove — ver
-   * `moverEnVivo` para eso. */
-  actualizar(v: DisposicionVisualSala3d): void;
-  /** Reposiciona parlante izq/der, asiento, rack y mesa sin reconstruir la
-   * escena — ver `EscenaSala3d.moverEquipos`. Para cada pointermove de un
-   * arrastre (`onArrastrar`); barato a propósito. */
-  moverEnVivo(v: Pick<DisposicionVisualSala3d, 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'apoyoParlantes' | 'amplificador' | 'streamer' | 'dac' | 'mesa'>): void;
+  /** Reconstruye la escena (cambio de sala, equipo o material). */
+  actualizar(v: DisposicionVisualSala3d, extras: ExtrasEscena, cambio?: CambioEquipos): void;
+  /** Sólo posiciones, para cada movimiento de un arrastre (barato). */
+  moverEnVivo(v: DisposicionVisualSala3d, extras: ExtrasEscena): void;
+  modo(): ModoCamara;
+  alternarPlanta(): ModoCamara;
+  centrar(): void;
+  volverAVistaGeneral(): void;
+  terminarAnimaciones(): void;
+  ponerEtiquetaAngulo(texto: string | null): void;
   dispose(): void;
 }
 
-function soportaWebgl(): boolean {
+export function soportaWebgl(): boolean {
   try {
     const canvas = document.createElement('canvas');
     return !!(canvas.getContext('webgl2') ?? canvas.getContext('webgl'));
@@ -77,256 +79,650 @@ function soportaWebgl(): boolean {
   }
 }
 
+/** Mitad del campo visual vertical (36°): pasa del radio de la órbita al alto
+ * visible, también en planta. */
+const TN = Math.tan(Math.PI / 10);
+const ORBITA_GIRO = 0.62;
+const ORBITA_ALTURA = 0.62;
+const RADIO_MIN = 2;
+const RADIO_MAX = 40;
+/** Menos de esto entre bajar y subir el dedo es un toque, no un arrastre. */
+const UMBRAL_TOQUE_PX = 5;
+// «Cómo entran los equipos» (sala3d-especificacion.md).
+const DUR_CAIDA_S = 0.6;
+const DUR_REBOTE_S = 0.25;
+const REBOTE_M = 0.015;
+const DUR_ENCENDIDO_TUBOS_S = 1;
+const DUR_ENCENDIDO_S = 0.35;
+const DUR_CABLE_S = 0.5;
+const DUR_SALIDA_S = 0.3;
+const SUBIDA_SALIDA_M = 0.25;
+const DESFASE_PARLANTES_S = 0.1;
+
+interface Orbita {
+  a: number;
+  e: number;
+  r: number;
+  tx: number;
+  ty: number;
+  tz: number;
+}
+const CLAVES_ORBITA = ['a', 'e', 'r', 'tx', 'ty', 'tz'] as const;
+
+interface Salida {
+  objeto: THREE.Object3D;
+  inicio: number;
+  y0: number;
+  materiales: THREE.Material[];
+}
+
+interface Gesto {
+  tipo: 'objeto' | 'orbita' | 'desplazar';
+  objetivo: ObjetivoArrastre | null;
+  desfase: Punto;
+  x0: number;
+  y0: number;
+  movido: number;
+}
+
 function limitesIguales(a: LimitesSala, b: LimitesSala): boolean {
   return a.x0 === b.x0 && a.x1 === b.x1 && a.y0 === b.y0 && a.y1 === b.y1 && a.altoM === b.altoM;
 }
 
-/**
- * Arranca la escena en `el.canvas`. Devuelve `null` cuando este navegador
- * no soporta WebGL — quien llama decide el respaldo (mensaje ya visible
- * en el propio marcado, ver `index.html`); este módulo no inventa uno.
- */
-export function iniciarSala3d(el: ElementosSala3d, textos: TextosSala3d, inicial: DisposicionVisualSala3d, cb: CallbacksArrastreSala3d): ControladorSala3d | null {
-  if (!soportaWebgl()) {
-    el.avisoSinWebgl.classList.remove('hidden');
-    el.canvas.classList.add('hidden');
-    el.botonModo.classList.add('hidden');
-    el.botonCentrar.classList.add('hidden');
+function acotar(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
+}
+
+/** Arranca la sala en `el.canvas`. `null` si el navegador no pudo crear el
+ * contexto WebGL: quien llama muestra el respaldo (la vista simple). */
+export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSala3d, extrasIniciales: ExtrasEscena, cb: CallbacksSala3d): ControladorSala3d | null {
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true });
+  } catch {
     return null;
   }
-
-  const renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true });
-  // Tope de 2 pese a devicePixelRatio real: presupuesto de rendimiento de
-  // sala3d-especificacion.md — a diferencia de ar/sesion.ts (sin tope),
-  // que corre una sesión XR corta, no un visor que puede quedar abierto rato.
+  // Tope de 2: presupuesto de rendimiento de sala3d-especificacion.md.
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.shadowMap.enabled = true;
-  // PCFSoftShadowMap está deprecado en esta versión de three.js — el
-  // renderer ya caía solo a PCFShadowMap (con una advertencia en consola
-  // en cada cuadro); declararlo directo evita la advertencia sin cambiar
-  // el resultado.
-  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  // Mapeo de tonos cinematográfico (spec, «Luz»).
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
 
-  const camaras: CamarasSala3d = crearCamaras();
-  let modo: 'planta' | 'orbital' = 'orbital';
-  let escena: EscenaSala3d = construirEscenaSala3d(inicial);
-  let limites: LimitesSala = inicial.limites;
+  const mundo = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const cuarto = new RoomEnvironment();
+  const entorno = pmrem.fromScene(cuarto, 0.04).texture;
+  cuarto.dispose();
+  pmrem.dispose();
+  const luces = crearIluminacion(mundo, renderer, entorno);
+
+  const camaras = crearCamaras();
+  const movimiento = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const reducido = (): boolean => movimiento.matches;
+
+  let modo: ModoCamara = 'vista3d';
+  let vActual = inicial;
+  let escena: EscenaSala3d = construirEscenaSala3d(inicial, extrasIniciales);
+  mundo.add(escena.grupo);
+  let limites = inicial.limites;
+  luces.ajustar(limites);
   let disposed = false;
 
-  // Arrastre de parlantes/asiento — raycaster reutilizado (sin asignar uno
-  // nuevo por evento) contra el plano y=0 (el piso: ver escenaSala3d.ts,
-  // la malla de piso está centrada en y=-0.02 mirando hacia arriba, así que
-  // y=0 es su cara de encima). El punto de intersección NO se recorta al
-  // margen de muro acá: calcularDisposicionManual/AsientoManual (llamadas
-  // por quien use este módulo) ya recortan, y recortar dos veces con datos
-  // distintos (límites visuales extendidos por abiertaHacia vs. la Sala
-  // real que ve el motor) sólo podría confundir uno con el otro.
-  const raycaster = new THREE.Raycaster();
-  // El umbral de línea del Raycaster por defecto es 1 (en unidades de
-  // mundo — acá, 1 METRO: ver Raycaster.js). El contorno "fantasma" de un
-  // equipo ausente (fantasma() en escenaSala3d.ts) son sólo líneas
-  // (EdgesGeometry), así que con el default cada arista tenía un radio de
-  // captura de un metro entero — una caja de 0,22×0,28 m terminaba con una
-  // zona de arrastre de varios metros cuadrados. Encontrado al verificar el
-  // arrastre del rack (streamer/DAC, ausentes por defecto, son fantasma) con
-  // un barrido real de cursor en Chrome: un blob "grab" de ~4,7 m² donde
-  // debía haber uno de ~0,2 m². Nunca se vio con parlante/asiento porque
-  // ambos arrancan presentes (caja sólida, sin este problema) en toda
-  // verificación anterior.
-  raycaster.params.Line.threshold = 0.03;
-  const planoSuelo = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  const puntoSuelo = new THREE.Vector3();
-  let arrastreObjetivo: ObjetivoArrastreSala3d | null = null;
+  const orb: Orbita = { a: ORBITA_GIRO, e: ORBITA_ALTURA, r: 8, tx: 0, ty: 0.5, tz: 2 };
+  const goal: Orbita = { ...orb };
+  /** Giro de la planta: 0 con el muro de los parlantes arriba; π/2 cuando la
+   * sala cabe mejor acostada (pantallas anchas). */
+  let giroPlanta = 0;
+  let enFoco = false;
 
-  function ndcDesdeEvento(ev: PointerEvent): THREE.Vector2 {
-    const rect = el.canvas.getBoundingClientRect();
-    return new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+  /** slot → instante (ms) en que empieza su caída. */
+  const entradas = new Map<SlotEquipo, number>();
+  const salidas: Salida[] = [];
+  let textoAngulo: string | null = null;
+
+  // ---- encuadre ----
+
+  function telefono(): boolean {
+    return window.innerWidth < 820;
   }
+
+  /** Encuadra la sala entera (el `frame` del prototipo). No toca el giro ni
+   * la altura de la órbita en 3D. */
+  function encuadre(): void {
+    const ancho = Math.max(1, el.vista.clientWidth);
+    const alto = Math.max(1, el.vista.clientHeight);
+    const B = limites;
+    if (modo === 'planta') {
+      // Deja libre lo que tapan la barra de arriba, la frase de abajo y los
+      // botones del costado.
+      const tel = telefono();
+      const arriba = tel ? 118 : 80;
+      const abajo = tel ? 74 : 100;
+      const lado = tel ? 70 : 200;
+      const U = B.x1 - B.x0;
+      const D = B.y1 - B.y0;
+      const radio = (v: number, u: number): number => Math.max(((v / 2 + 0.1) * alto) / Math.max(120, alto - arriba - abajo), ((u / 2 + 0.1) * alto) / Math.max(120, ancho - lado)) / TN;
+      giroPlanta = !tel && radio(U, D) < radio(D, U) ? Math.PI / 2 : 0;
+      goal.r = giroPlanta ? radio(U, D) : radio(D, U);
+      const k = (((arriba - abajo) / 2) * 2 * goal.r * TN) / alto;
+      goal.tx = (B.x0 + B.x1) / 2 - Math.sin(giroPlanta) * k;
+      goal.tz = (B.y0 + B.y1) / 2 - Math.cos(giroPlanta) * k;
+      return;
+    }
+    const aspecto = ancho / alto;
+    const m = Math.max((B.x1 - B.x0) * 1.12, B.y1 * 0.84, 3);
+    goal.r = m * (aspecto < 1 ? 2.5 / Math.max(0.62, aspecto) : telefono() ? 2.1 : 2.45);
+    goal.tx = (B.x0 + B.x1) / 2;
+    goal.ty = B.altoM * (telefono() ? 0.22 : 0.1);
+    goal.tz = B.y1 * 0.47;
+  }
+
+  /** Evita que la cámara dé una vuelta entera al volver a 0,62. */
+  function normalizarGiro(): void {
+    orb.a = Math.atan2(Math.sin(orb.a), Math.cos(orb.a));
+  }
+
+  function vistaGeneral(): void {
+    normalizarGiro();
+    if (modo === 'vista3d') {
+      goal.a = ORBITA_GIRO;
+      goal.e = ORBITA_ALTURA;
+    }
+    encuadre();
+    enFoco = false;
+  }
+
+  function enfocar(slot: SlotEquipo): void {
+    if (modo !== 'vista3d') return;
+    normalizarGiro();
+    if (slot === 'parlanteIzq' || slot === 'parlanteDer') {
+      const a = escena.focoDe('parlanteIzq');
+      const b = escena.focoDe('parlanteDer');
+      const separacion = Math.hypot(b.x - a.x, b.z - a.z);
+      goal.tx = (a.x + b.x) / 2;
+      goal.ty = (a.y + b.y) / 2;
+      goal.tz = (a.z + b.z) / 2 + 0.2;
+      goal.r = Math.max(3, separacion * 1.9);
+      goal.e = 0.42;
+    } else {
+      // Igual que el prototipo para los equipos del rack.
+      const p = escena.focoDe(slot);
+      goal.tx = p.x;
+      goal.ty = p.y;
+      goal.tz = p.z + 0.2;
+      goal.r = 3.1;
+      goal.e = 0.34;
+    }
+    goal.a = 0.3;
+    enFoco = true;
+  }
+
+  // ---- dibujo bajo demanda ----
+
+  let programado = false;
+  let sucio = true;
+  let ultimo = 0;
+  const proyeccion = new THREE.Vector3();
 
   function camaraActiva(): THREE.Camera {
     return modo === 'planta' ? camaras.ortografica : camaras.perspectiva;
   }
 
-  /** Objeto arrastrable bajo el puntero, si hay alguno — sube por
-   * `.parent` desde el primer impacto hasta encontrar el tag (un parlante
-   * es un THREE.Group con mallas hijas: el raycast recursivo golpea una
-   * malla hija, nunca el grupo tageado directamente). */
-  function objetivoBajoPuntero(ev: PointerEvent): ObjetivoArrastreSala3d | null {
-    raycaster.setFromCamera(ndcDesdeEvento(ev), camaraActiva());
-    const impactos = raycaster.intersectObjects(escena.grupo.children, true);
-    for (const impacto of impactos) {
-      let o: THREE.Object3D | null = impacto.object;
-      while (o) {
-        const tag = (o.userData as { arrastrable?: ObjetivoArrastreSala3d }).arrastrable;
-        if (tag) return tag;
-        o = o.parent;
+  function dibujar(): void {
+    const ancho = Math.max(1, el.vista.clientWidth);
+    const alto = Math.max(1, el.vista.clientHeight);
+    let cam: THREE.Camera;
+    if (modo === 'planta') {
+      const o = camaras.ortografica;
+      const H = orb.r * TN;
+      const A = ancho / alto;
+      o.left = -H * A;
+      o.right = H * A;
+      o.top = H;
+      o.bottom = -H;
+      o.updateProjectionMatrix();
+      o.up.set(-Math.sin(giroPlanta), 0, -Math.cos(giroPlanta));
+      o.position.set(orb.tx, 20, orb.tz);
+      o.lookAt(orb.tx, 0, orb.tz);
+      cam = o;
+    } else {
+      const p = camaras.perspectiva;
+      const c = Math.cos(orb.e);
+      p.position.set(orb.tx + Math.sin(orb.a) * c * orb.r, orb.ty + Math.sin(orb.e) * orb.r, orb.tz + Math.cos(orb.a) * c * orb.r);
+      p.lookAt(orb.tx, orb.ty, orb.tz);
+      cam = p;
+    }
+    escena.ocultarMurosCercanos(cam.position, modo === 'planta');
+    cam.updateMatrixWorld();
+    renderer.render(mundo, cam);
+
+    const etiqueta = el.etiquetaAngulo;
+    if (!textoAngulo) {
+      etiqueta.hidden = true;
+      return;
+    }
+    proyeccion.copy(escena.etiquetas.angulo).project(cam);
+    const x = ((proyeccion.x + 1) / 2) * ancho;
+    const y = ((1 - proyeccion.y) / 2) * alto;
+    etiqueta.textContent = textoAngulo;
+    etiqueta.hidden = proyeccion.z > 1 || x < 24 || x > ancho - 24 || y < 24 || y > alto - 24;
+    etiqueta.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`;
+  }
+
+  function marcarSucio(): void {
+    sucio = true;
+    programar();
+  }
+
+  function programar(): void {
+    if (programado || disposed) return;
+    programado = true;
+    requestAnimationFrame(cuadro);
+  }
+
+  function cuadro(ahora: number): void {
+    programado = false;
+    if (disposed) return;
+    const dt = ultimo ? Math.min(0.05, (ahora - ultimo) / 1000) : 1 / 60;
+    ultimo = ahora;
+    let sigue = false;
+    const calma = reducido();
+    for (const k of CLAVES_ORBITA) {
+      const q = goal[k] - orb[k];
+      if (Math.abs(q) > 0.0008) {
+        orb[k] += calma ? q : q * (1 - Math.exp(-dt * 6));
+        sucio = true;
+        if (!calma) sigue = true;
       }
+    }
+    for (const [slot, inicio] of entradas) {
+      sucio = true;
+      if (aplicarEntrada(slot, (ahora - inicio) / 1000)) entradas.delete(slot);
+      else sigue = true;
+    }
+    for (let i = salidas.length - 1; i >= 0; i--) {
+      const s = salidas[i]!;
+      sucio = true;
+      if (aplicarSalida(s, (ahora - s.inicio) / 1000)) {
+        mundo.remove(s.objeto);
+        liberarObjeto(s.objeto);
+        salidas.splice(i, 1);
+      } else sigue = true;
+    }
+    if (sucio) {
+      sucio = false;
+      dibujar();
+    }
+    if (sigue) programar();
+    else ultimo = 0;
+  }
+
+  // ---- entrada y salida de equipos ----
+
+  /** Aplica la entrada de `slot` a `t` segundos de su inicio (negativo:
+   * todavía no empieza). `true` cuando terminó; con `t = Infinity` deja el
+   * estado final. */
+  function aplicarEntrada(slot: SlotEquipo, t: number): boolean {
+    const s = escena.slots[slot];
+    if (!s.presente) return true;
+    const tc = Math.max(0, t);
+    // Caída: rápida al inicio y frenando al llegar.
+    const u = Math.min(1, tc / DUR_CAIDA_S);
+    const e = 1 - Math.pow(1 - u, 3);
+    let y = (1 - e) * ALTURA_CAIDA_M;
+    if (u >= 1) {
+      // Apoyo: un rebote mínimo, de 1 a 2 cm.
+      const v = Math.min(1, (tc - DUR_CAIDA_S) / DUR_REBOTE_S);
+      y = v < 1 ? REBOTE_M * Math.sin(Math.PI * v) : 0;
+    }
+    s.contenido.position.y = y;
+    // La silueta se desvanece y la sombra se define a medida que se acerca.
+    s.fantasma.visible = u < 1;
+    s.fantasma.traverse((n) => {
+      const m = (n as THREE.Mesh).material as THREE.Material | undefined;
+      if (m && typeof m.userData.opacidadBase === 'number') m.opacity = m.userData.opacidadBase * (1 - u);
+    });
+    (s.sombra.material as THREE.Material).opacity = e;
+    s.sombra.scale.setScalar(0.6 + 0.4 * e);
+    // Encendido: el ámbar de los tubos sube de a poco, en cerca de 1 s.
+    const durEncendido = s.luz ? DUR_ENCENDIDO_TUBOS_S : DUR_ENCENDIDO_S;
+    const p = acotar((tc - DUR_CAIDA_S) / durEncendido, 0, 1);
+    const suave = p * p * (3 - 2 * p);
+    for (const m of s.emisivos) m.emissiveIntensity = (m.userData.intensidadObjetivo as number) * suave;
+    if (s.luz) s.luz.intensity = (s.luz.userData.intensidadObjetivo as number) * suave;
+    // Conexión: el cable se dibuja de un equipo al otro.
+    const c = acotar((tc - DUR_CAIDA_S) / DUR_CABLE_S, 0, 1);
+    for (const cable of escena.cables) {
+      if (slot !== 'amplificador' && cable.userData.slot !== slot) continue;
+      const g = cable.geometry;
+      const total = g.index ? g.index.count : g.attributes.position!.count;
+      g.setDrawRange(0, c >= 1 ? Infinity : Math.floor((total * c) / 3) * 3);
+    }
+    return tc >= DUR_CAIDA_S + Math.max(DUR_REBOTE_S, durEncendido, DUR_CABLE_S);
+  }
+
+  function prepararSalida(o: THREE.Object3D): THREE.Material[] {
+    const materiales: THREE.Material[] = [];
+    o.traverse((n) => {
+      const luz = n as THREE.Light;
+      if (luz.isLight) luz.intensity = 0;
+      const m = (n as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      for (const x of Array.isArray(m) ? m : m ? [m] : []) {
+        x.userData.opacidadSalida = x.opacity;
+        x.transparent = true;
+        x.needsUpdate = true;
+        materiales.push(x);
+      }
+    });
+    return materiales;
+  }
+
+  function aplicarSalida(s: Salida, t: number): boolean {
+    const u = Math.min(1, t / DUR_SALIDA_S);
+    s.objeto.position.y = s.y0 + SUBIDA_SALIDA_M * u;
+    for (const m of s.materiales) m.opacity = (m.userData.opacidadSalida as number) * (1 - u);
+    return u >= 1;
+  }
+
+  // ---- gestos ----
+
+  const raycaster = new THREE.Raycaster();
+  // El umbral de línea por defecto es 1 m: la silueta (sólo líneas) de un
+  // equipo ausente tendría una zona de arrastre de metros (ficha `sala3d`).
+  raycaster.params.Line.threshold = 0.03;
+  const planoSuelo = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const puntoSuelo = new THREE.Vector3();
+  const punteros = new Map<number, { x: number; y: number }>();
+  let gesto: Gesto | null = null;
+  let pellizco = 0;
+  let centroDedos: { x: number; y: number } | null = null;
+
+  function ndc(ev: PointerEvent): THREE.Vector2 {
+    const rect = el.canvas.getBoundingClientRect();
+    return new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+  }
+
+  /** El Raycaster no mira la visibilidad: un muro oculto, una silueta
+   * apagada o la mesa escondida no pueden atajar el toque. */
+  function visibleEnCadena(o: THREE.Object3D | null): boolean {
+    for (let n = o; n; n = n.parent) if (!n.visible) return false;
+    return true;
+  }
+
+  /** Objeto arrastrable bajo el puntero: la marca `userData.arrastrable` de
+   * la primera malla visible tocada. */
+  function objetivoBajo(ev: PointerEvent): ObjetivoArrastre | null {
+    raycaster.setFromCamera(ndc(ev), camaraActiva());
+    for (const impacto of raycaster.intersectObjects(escena.grupo.children, true)) {
+      if (!visibleEnCadena(impacto.object)) continue;
+      const marca = (impacto.object.userData as { arrastrable?: ObjetivoArrastre }).arrastrable;
+      if (marca) return marca;
     }
     return null;
   }
 
-  let cuadroProgramado = false;
-  function dibujar(): void {
-    cuadroProgramado = false;
-    if (disposed) return;
-    renderer.render(escena.grupo, modo === 'planta' ? camaras.ortografica : camaras.perspectiva);
-  }
-  function marcarSucio(): void {
-    if (cuadroProgramado || disposed) return;
-    cuadroProgramado = true;
-    requestAnimationFrame(dibujar);
+  function puntoEnSuelo(ev: PointerEvent): Punto | null {
+    raycaster.setFromCamera(ndc(ev), camaraActiva());
+    return raycaster.ray.intersectPlane(planoSuelo, puntoSuelo) ? { x: puntoSuelo.x, y: puntoSuelo.z } : null;
   }
 
-  // Órbita con el puntero (rotar alrededor del centro de la sala) — nunca
-  // arrastra objetos, sólo mueve la cámara. Sin efecto en modo 'planta'.
-  let azimutRad = 0;
-  let elevacionRad = 0.55;
-
-  function aplicarOrbita(): void {
-    const centroX = (limites.x0 + limites.x1) / 2;
-    const centroY = (limites.y0 + limites.y1) / 2;
-    const anchoM = limites.x1 - limites.x0;
-    const largoM = limites.y1 - limites.y0;
-    const radio = Math.max(anchoM, largoM) * 1.3 + 1.5;
-    const elevacionClamp = Math.max(0.08, Math.min(1.45, elevacionRad));
-    // Sin techo (ver escenaSala3d.ts), la sala sólo se ve completa desde
-    // afuera si la cámara queda por ENCIMA del muro más alto — por eso la
-    // altura parte de `limites.altoM`, no sólo de la órbita: con sólo
-    // `radio*sin(elevación)` la cámara quedaba a la altura del muro mismo
-    // (mirando directo a su cara exterior, de cerca) en vez de por arriba
-    // mirando hacia adentro.
-    camaras.perspectiva.position.set(
-      centroX + radio * Math.sin(azimutRad) * Math.cos(elevacionClamp),
-      limites.altoM * 1.15 + radio * Math.sin(elevacionClamp),
-      centroY - radio * Math.cos(azimutRad) * Math.cos(elevacionClamp)
-    );
-    camaras.perspectiva.lookAt(centroX, limites.altoM * 0.4, centroY);
+  function posicionDe(o: ObjetivoArrastre): Punto {
+    switch (o) {
+      case 'parlanteIzq':
+        return vActual.parlanteIzq.posicion;
+      case 'parlanteDer':
+        return vActual.parlanteDer.posicion;
+      case 'asiento':
+        return vActual.asiento.posicion;
+      case 'rack':
+        return vActual.amplificador.posicion;
+      case 'mesa':
+        return vActual.mesa.posicion;
+    }
   }
 
-  function tamanoPx(): { anchoPx: number; altoPx: number } {
-    const rect = el.contenedor.getBoundingClientRect();
-    return { anchoPx: Math.max(1, Math.round(rect.width)), altoPx: Math.max(1, Math.round(rect.height)) };
-  }
-
-  function encuadrarTodo(): void {
-    const { anchoPx, altoPx } = tamanoPx();
-    encuadrarOrtografica(camaras.ortografica, limites, anchoPx, altoPx);
-    ajustarAspectoPerspectiva(camaras.perspectiva, anchoPx, altoPx);
-    aplicarOrbita();
+  function desplazar(dx: number, dy: number): void {
+    const a = modo === 'planta' ? giroPlanta : orb.a;
+    const k = (2 * orb.r * TN) / Math.max(1, el.vista.clientHeight);
+    const f = k / (modo === 'planta' ? 1 : Math.max(0.35, Math.sin(orb.e)));
+    goal.tx = orb.tx = acotar(goal.tx - Math.cos(a) * dx * k - Math.sin(a) * dy * f, limites.x0 - 2, limites.x1 + 2);
+    goal.tz = orb.tz = acotar(goal.tz + Math.sin(a) * dx * k - Math.cos(a) * dy * f, limites.y0 - 2, limites.y1 + 2);
     marcarSucio();
   }
 
-  function redimensionar(): void {
-    const { anchoPx, altoPx } = tamanoPx();
-    renderer.setSize(anchoPx, altoPx, false);
-    encuadrarOrtografica(camaras.ortografica, limites, anchoPx, altoPx);
-    ajustarAspectoPerspectiva(camaras.perspectiva, anchoPx, altoPx);
-    marcarSucio();
-  }
-
-  const resizeObserver = new ResizeObserver(redimensionar);
-  resizeObserver.observe(el.contenedor);
-  redimensionar();
-  aplicarOrbita();
-  marcarSucio();
-
-  let arrastrando = false;
-  let ultimoX = 0;
-  let ultimoY = 0;
-  function onPointerDown(ev: PointerEvent): void {
-    const objetivo = objetivoBajoPuntero(ev);
+  function onDown(ev: PointerEvent): void {
+    cb.onInteraccion();
+    el.canvas.setPointerCapture(ev.pointerId);
+    punteros.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (punteros.size >= 2) {
+      // Dos dedos: desplazar y acercar. Un arrastre en curso termina aquí.
+      if (gesto?.tipo === 'objeto' && gesto.objetivo && gesto.movido >= UMBRAL_TOQUE_PX) cb.onSoltar(gesto.objetivo);
+      gesto = null;
+      const [a, b] = [...punteros.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      pellizco = Math.hypot(a.x - b.x, a.y - b.y);
+      centroDedos = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      return;
+    }
+    const objetivo = ev.button === 0 && !ev.shiftKey ? objetivoBajo(ev) : null;
     if (objetivo) {
-      arrastreObjetivo = objetivo;
+      const p = puntoEnSuelo(ev);
+      const pos = posicionDe(objetivo);
+      gesto = { tipo: 'objeto', objetivo, desfase: p ? { x: pos.x - p.x, y: pos.y - p.y } : { x: 0, y: 0 }, x0: ev.clientX, y0: ev.clientY, movido: 0 };
       el.canvas.style.cursor = 'grabbing';
-      el.canvas.setPointerCapture(ev.pointerId);
       ev.preventDefault();
       return;
     }
-    if (modo !== 'orbital') return;
-    arrastrando = true;
-    ultimoX = ev.clientX;
-    ultimoY = ev.clientY;
-    el.canvas.setPointerCapture(ev.pointerId);
+    // Fondo: gira en 3D y desplaza en planta; botón derecho o Mayús, desplaza.
+    const desplaza = ev.button === 2 || ev.shiftKey || modo === 'planta';
+    gesto = { tipo: desplaza ? 'desplazar' : 'orbita', objetivo: null, desfase: { x: 0, y: 0 }, x0: ev.clientX, y0: ev.clientY, movido: 0 };
   }
-  function onPointerMove(ev: PointerEvent): void {
-    if (arrastreObjetivo) {
-      raycaster.setFromCamera(ndcDesdeEvento(ev), camaraActiva());
-      if (raycaster.ray.intersectPlane(planoSuelo, puntoSuelo)) cb.onArrastrar(arrastreObjetivo, { x: puntoSuelo.x, y: puntoSuelo.z });
+
+  function onMove(ev: PointerEvent): void {
+    const previo = punteros.get(ev.pointerId);
+    if (!previo) {
+      // Sin botón apretado: sólo la señal de qué se puede agarrar.
+      el.canvas.style.cursor = objetivoBajo(ev) ? 'grab' : '';
       return;
     }
-    if (arrastrando) {
-      azimutRad -= (ev.clientX - ultimoX) * 0.006;
-      elevacionRad += (ev.clientY - ultimoY) * 0.006;
-      ultimoX = ev.clientX;
-      ultimoY = ev.clientY;
-      aplicarOrbita();
+    const dx = ev.clientX - previo.x;
+    const dy = ev.clientY - previo.y;
+    punteros.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (punteros.size >= 2) {
+      const [a, b] = [...punteros.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (centroDedos) desplazar(c.x - centroDedos.x, c.y - centroDedos.y);
+      if (pellizco > 0 && d > 0) goal.r = orb.r = acotar((goal.r * pellizco) / d, RADIO_MIN, RADIO_MAX);
+      pellizco = d;
+      centroDedos = c;
       marcarSucio();
       return;
     }
-    // Ninguno de los dos: sólo afordancia visual (¿qué hay bajo el puntero
-    // ahora?) — un raycast por evento de puntero real, no por cuadro.
-    el.canvas.style.cursor = objetivoBajoPuntero(ev) ? 'grab' : '';
-  }
-  function onPointerUp(ev: PointerEvent): void {
-    if (arrastreObjetivo) {
-      arrastreObjetivo = null;
-      el.canvas.style.cursor = '';
-      if (el.canvas.hasPointerCapture(ev.pointerId)) el.canvas.releasePointerCapture(ev.pointerId);
-      cb.onSoltar();
+    if (!gesto) return;
+    gesto.movido = Math.max(gesto.movido, Math.hypot(ev.clientX - gesto.x0, ev.clientY - gesto.y0));
+    if (gesto.tipo === 'objeto') {
+      if (gesto.movido < UMBRAL_TOQUE_PX || !gesto.objetivo) return;
+      const p = puntoEnSuelo(ev);
+      if (p) cb.onArrastrar(gesto.objetivo, { x: p.x + gesto.desfase.x, y: p.y + gesto.desfase.y });
       return;
     }
-    arrastrando = false;
-    if (el.canvas.hasPointerCapture(ev.pointerId)) el.canvas.releasePointerCapture(ev.pointerId);
-  }
-  el.canvas.addEventListener('pointerdown', onPointerDown);
-  el.canvas.addEventListener('pointermove', onPointerMove);
-  el.canvas.addEventListener('pointerup', onPointerUp);
-  el.canvas.addEventListener('pointercancel', onPointerUp);
-
-  function etiquetaModo(): string {
-    return modo === 'orbital' ? textos.botonPlanta : textos.botonVer3d;
-  }
-  el.botonModo.textContent = etiquetaModo();
-  function onClickModo(): void {
-    modo = modo === 'orbital' ? 'planta' : 'orbital';
-    el.botonModo.textContent = etiquetaModo();
+    if (gesto.tipo === 'desplazar') {
+      desplazar(dx, dy);
+      return;
+    }
+    goal.a = orb.a = orb.a - dx * 0.007;
+    goal.e = orb.e = acotar(orb.e + dy * 0.006, 0.12, 1.45);
     marcarSucio();
   }
-  function onClickCentrar(): void {
-    azimutRad = 0;
-    elevacionRad = 0.35;
-    encuadrarTodo();
-  }
-  el.botonModo.addEventListener('click', onClickModo);
-  el.botonCentrar.addEventListener('click', onClickCentrar);
 
-  function actualizar(v: DisposicionVisualSala3d): void {
+  function onUp(ev: PointerEvent, cancelado: boolean): void {
+    if (el.canvas.hasPointerCapture(ev.pointerId)) el.canvas.releasePointerCapture(ev.pointerId);
+    punteros.delete(ev.pointerId);
+    if (punteros.size < 2) {
+      pellizco = 0;
+      centroDedos = null;
+    }
+    if (!gesto) return;
+    const g = gesto;
+    gesto = null;
+    if (g.tipo !== 'objeto' || !g.objetivo) return;
+    el.canvas.style.cursor = '';
+    if (g.movido >= UMBRAL_TOQUE_PX) cb.onSoltar(g.objetivo);
+    else if (!cancelado) cb.onTocar(g.objetivo);
+  }
+
+  const onPointerUp = (ev: PointerEvent): void => onUp(ev, false);
+  const onPointerCancel = (ev: PointerEvent): void => onUp(ev, true);
+  function onWheel(ev: WheelEvent): void {
+    ev.preventDefault();
+    cb.onInteraccion();
+    goal.r = acotar(goal.r * Math.exp(ev.deltaY * 0.001), RADIO_MIN, RADIO_MAX);
+    marcarSucio();
+  }
+  function onContextMenu(ev: Event): void {
+    ev.preventDefault();
+  }
+  el.canvas.addEventListener('pointerdown', onDown);
+  el.canvas.addEventListener('pointermove', onMove);
+  el.canvas.addEventListener('pointerup', onPointerUp);
+  el.canvas.addEventListener('pointercancel', onPointerCancel);
+  el.canvas.addEventListener('wheel', onWheel, { passive: false });
+  el.canvas.addEventListener('contextmenu', onContextMenu);
+
+  // ---- tamaño ----
+
+  let primerTamano = true;
+  function redimensionar(): void {
+    const ancho = Math.max(1, el.vista.clientWidth);
+    const alto = Math.max(1, el.vista.clientHeight);
+    renderer.setSize(ancho, alto, false);
+    camaras.perspectiva.aspect = ancho / alto;
+    camaras.perspectiva.updateProjectionMatrix();
+    if (!enFoco) {
+      encuadre();
+      if (primerTamano) {
+        Object.assign(orb, goal);
+        primerTamano = false;
+      }
+    }
+    marcarSucio();
+  }
+  const observador = new ResizeObserver(redimensionar);
+  observador.observe(el.vista);
+  redimensionar();
+
+  // ---- interfaz pública ----
+
+  function terminarAnimaciones(): void {
+    for (const slot of entradas.keys()) aplicarEntrada(slot, Infinity);
+    entradas.clear();
+    for (const s of salidas) {
+      mundo.remove(s.objeto);
+      liberarObjeto(s.objeto);
+    }
+    salidas.length = 0;
+    if (enFoco) vistaGeneral();
+    Object.assign(orb, goal);
+    marcarSucio();
+  }
+
+  function actualizar(v: DisposicionVisualSala3d, extras: ExtrasEscena, cambio?: CambioEquipos): void {
+    const ahora = performance.now();
+    const animar = !!cambio && !reducido();
+    if (cambio && animar) {
+      for (const slot of cambio.salen) {
+        entradas.delete(slot);
+        const o = escena.extraerContenido(slot);
+        if (o) {
+          mundo.add(o);
+          salidas.push({ objeto: o, inicio: ahora, y0: o.position.y, materiales: prepararSalida(o) });
+        }
+      }
+    }
+    mundo.remove(escena.grupo);
     escena.dispose();
-    escena = construirEscenaSala3d(v);
-    const limitesCambiaron = !limitesIguales(limites, v.limites);
-    limites = v.limites;
-    if (limitesCambiaron) encuadrarTodo();
-    else marcarSucio();
+    escena = construirEscenaSala3d(v, extras);
+    mundo.add(escena.grupo);
+    vActual = v;
+    if (!limitesIguales(limites, v.limites)) {
+      limites = v.limites;
+      luces.ajustar(limites);
+      if (!enFoco) encuadre();
+    }
+    if (cambio && animar) {
+      for (const slot of cambio.entran) {
+        const desfase = slot === 'parlanteDer' && cambio.entran.includes('parlanteIzq') ? DESFASE_PARLANTES_S : 0;
+        entradas.set(slot, ahora + desfase * 1000);
+      }
+      if (cambio.enfocar) enfocar(cambio.enfocar);
+    }
+    // La escena nueva sale en reposo: lo que sigue cayendo vuelve a su punto
+    // antes del próximo cuadro.
+    for (const [slot, inicio] of entradas) aplicarEntrada(slot, (ahora - inicio) / 1000);
+    marcarSucio();
   }
 
-  function moverEnVivo(v: Pick<DisposicionVisualSala3d, 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'apoyoParlantes' | 'amplificador' | 'streamer' | 'dac' | 'mesa'>): void {
-    escena.moverEquipos(v);
+  function moverEnVivo(v: DisposicionVisualSala3d, extras: ExtrasEscena): void {
+    vActual = v;
+    escena.moverEquipos(v, extras);
+    const ahora = performance.now();
+    for (const [slot, inicio] of entradas) aplicarEntrada(slot, (ahora - inicio) / 1000);
+    marcarSucio();
+  }
+
+  function alternarPlanta(): ModoCamara {
+    terminarAnimaciones();
+    modo = modo === 'vista3d' ? 'planta' : 'vista3d';
+    vistaGeneral();
+    Object.assign(orb, goal);
+    marcarSucio();
+    return modo;
+  }
+
+  function centrar(): void {
+    vistaGeneral();
+    if (reducido()) Object.assign(orb, goal);
+    marcarSucio();
+  }
+
+  function volverAVistaGeneral(): void {
+    vistaGeneral();
+    if (reducido()) Object.assign(orb, goal);
     marcarSucio();
   }
 
   function dispose(): void {
     disposed = true;
-    resizeObserver.disconnect();
-    el.canvas.removeEventListener('pointerdown', onPointerDown);
-    el.canvas.removeEventListener('pointermove', onPointerMove);
+    observador.disconnect();
+    el.canvas.removeEventListener('pointerdown', onDown);
+    el.canvas.removeEventListener('pointermove', onMove);
     el.canvas.removeEventListener('pointerup', onPointerUp);
-    el.canvas.removeEventListener('pointercancel', onPointerUp);
-    el.botonModo.removeEventListener('click', onClickModo);
-    el.botonCentrar.removeEventListener('click', onClickCentrar);
+    el.canvas.removeEventListener('pointercancel', onPointerCancel);
+    el.canvas.removeEventListener('wheel', onWheel);
+    el.canvas.removeEventListener('contextmenu', onContextMenu);
+    for (const s of salidas) liberarObjeto(s.objeto);
+    salidas.length = 0;
+    entradas.clear();
     escena.dispose();
+    luces.dispose();
+    entorno.dispose();
+    liberarTexturasSala3d();
     renderer.dispose();
   }
 
-  return { actualizar, moverEnVivo, dispose };
+  return {
+    actualizar,
+    moverEnVivo,
+    modo: () => modo,
+    alternarPlanta,
+    centrar,
+    volverAVistaGeneral,
+    terminarAnimaciones,
+    ponerEtiquetaAngulo(texto: string | null): void {
+      textoAngulo = texto;
+      marcarSucio();
+    },
+    dispose,
+  };
 }

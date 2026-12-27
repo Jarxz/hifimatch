@@ -3,30 +3,53 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="description" content="Mover parlantes, asiento, rack y mesa en 3D y volver con la disposición nueva al análisis de The Hifi Match.">
+<meta name="description" content="Arma tu sistema hi-fi dentro de tu sala en 3D: parlantes, amplificador, DAC y streamer, con el resultado del motor de The Hifi Match en tiempo real.">
+<meta name="theme-color" content="#070808">
 <link rel="canonical" href="https://www.thehifimatch.com/sala3d.html">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="The Hifi Match">
-<meta property="og:title" content="The Hifi Match · Mover en 3D">
-<meta property="og:description" content="Mover parlantes, asiento, rack y mesa en 3D y volver con la disposición nueva al análisis de The Hifi Match.">
+<meta property="og:title" content="The Hifi Match · Tu sala en 3D">
+<meta property="og:description" content="Arma tu sistema hi-fi dentro de tu sala en 3D: parlantes, amplificador, DAC y streamer, con el resultado del motor de The Hifi Match en tiempo real.">
 <meta property="og:url" content="https://www.thehifimatch.com/sala3d.html">
-<title>The Hifi Match · Mover en 3D</title>
+<title>The Hifi Match · Tu sala en 3D</title>
 </head>
 <body>
-
-<h1 data-i18n="sala3d.encabezado">Mover parlantes y asiento en 3D</h1>
-<p class="aviso" data-i18n="sala3d.aviso">Arrastrar un parlante, el asiento, el rack (amplificador, streamer y DAC juntos) o la mesa prueba otra disposición. Al tocar «Listo» esa posición vuelve al análisis.</p>
-
-<div id="sala3d-contenedor">
-  <canvas id="sala3d-canvas"></canvas>
-  <p id="sala3d-sin-webgl" class="hidden" data-i18n="sala3d.sinWebgl">Este navegador no soporta WebGL.</p>
+<div id="app">
+  <main id="vista" aria-label="Tu sala en 3D" data-i18n-aria="sala3d.vistaAria">
+    <canvas id="sala3d-canvas"></canvas>
+    <div id="etiqueta-angulo" class="etiqueta" aria-hidden="true" hidden></div>
+    <header id="top">
+      <div class="marca">
+        <a class="marca-nombre" href="./"><span>THE</span> HIFI MATCH</a>
+        <p data-i18n="sala3d.marcaSub">Tu sala en 3D</p>
+      </div>
+      <div id="tb">
+        <button type="button" id="btn-libre" aria-pressed="false" data-i18n="sala3d.botonLibre">Mover libre</button>
+        <button type="button" id="btn-ejemplo" data-i18n="sala3d.botonEjemplo">Ejemplo</button>
+      </div>
+    </header>
+    <div id="tools" role="toolbar" aria-label="Vista de la sala" data-i18n-aria="sala3d.herramientasAria">
+      <button type="button" id="btn-modo" data-i18n="sala3d.botonPlanta">Planta</button>
+      <button type="button" id="btn-centrar" data-i18n="sala3d.botonCentrar">Centrar</button>
+    </div>
+    <div id="frase" role="status" aria-live="polite">
+      <b id="frase-titulo" data-i18n="sala3d.cargando">Cargando tu sala…</b>
+      <small id="frase-sub"></small>
+    </div>
+    <div id="sin-webgl" hidden>
+      <p data-i18n="sala3d.sinWebgl">Este navegador no pudo abrir la vista 3D. Prueba con Chrome o Safari actualizados, o usa la vista simple.</p>
+      <a href="./" data-i18n="sala3d.vistaSimple">Vista simple</a>
+    </div>
+  </main>
+  <section id="panel" aria-label="Arma tu sistema" data-i18n-aria="sala3d.panelAria">
+    <nav id="chips" aria-label="Partes del sistema" data-i18n-aria="sala3d.seccionesAria"></nav>
+    <div id="cuerpo"></div>
+    <footer id="pie">
+      <a href="./" id="vista-simple" data-i18n="sala3d.vistaSimple">Vista simple</a>
+      <button type="button" id="otro-idioma" lang="en" data-i18n="sala3d.otroIdioma">English</button>
+    </footer>
+  </section>
 </div>
-<div id="sala3d-controles">
-  <button type="button" id="btn-sala3d-modo" data-i18n="sala3d.botonPlanta">Planta</button>
-  <button type="button" id="btn-sala3d-centrar" data-i18n="sala3d.botonCentrar">Centrar</button>
-  <button type="button" id="btn-sala3d-listo" data-i18n="sala3d.botonListo">Listo</button>
-</div>
-
 <script type="module" src="./src/sala3d/entrada.ts"></script>
 </body>
 </html>

@@ -1,0 +1,196 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  SECCIONES,
+  seccionCompleta,
+  modeloChips,
+  etiquetasAmplificador,
+  modeloEquipoActual,
+  modeloSeccionEquipo,
+  modeloSeccionSala,
+  fraseResultado,
+  resolverEquipo,
+} from './panelConfigurador.ts';
+import { estadoPorDefecto, conCambios, salaDe, disposicionDe } from './estadoConfigurador.ts';
+import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
+import { evaluarPotencia } from '../../../../packages/engine/src/potencia.ts';
+import { evaluarCarga } from '../../../../packages/engine/src/carga.ts';
+import { evaluarAmortiguamiento } from '../../../../packages/engine/src/amortiguamiento.ts';
+import { calcularVeredicto } from '../../../../packages/engine/src/veredicto.ts';
+import { construirFuenteWeb } from '../../../../packages/buscador/src/buscador.ts';
+import { parlanteDelCatalogo, amplificadorDelCatalogo } from '../datos/adaptadores.ts';
+import { registrarEquipo } from '../datos/registroEquipos.ts';
+import { tituloYSubtextoVeredicto } from '../vista/resultado.ts';
+import { textosDe } from '../idioma/idioma.ts';
+
+const es = textosDe('es');
+const en = textosDe('en');
+const spk = CATALOGO.parlantes.find((p) => !p.id.startsWith('generico-'))!;
+const amp = CATALOGO.amplificadores.find((a) => !a.id.startsWith('generico-'))!;
+
+test('las secciones de la etapa 1 van en el orden de la maqueta', () => {
+  assert.deepEqual(SECCIONES, ['spk', 'amp', 'dac', 'streamer', 'sala']);
+});
+
+test('una sección de equipo está completa cuando hay equipo; Mi sala nunca lleva la marca', () => {
+  const e = conCambios(estadoPorDefecto(), { spk: spk.id });
+  assert.equal(seccionCompleta(e, 'spk'), true);
+  assert.equal(seccionCompleta(e, 'amp'), false);
+  assert.equal(seccionCompleta(e, 'sala'), false);
+});
+
+test('los chips marcan la sección abierta con aria-pressed y la completa con la clase on', () => {
+  const e = conCambios(estadoPorDefecto(), { spk: spk.id });
+  const html = modeloChips(e, 'amp', 'es');
+  assert.match(html, /<button type="button" class="chip on" data-seccion="spk" aria-pressed="false">Parlantes<span class="oculto"> · elegido<\/span><\/button>/);
+  assert.match(html, /<button type="button" class="chip" data-seccion="amp" aria-pressed="true">Amplificador<\/button>/);
+  assert.match(html, /data-seccion="sala" aria-pressed="false">Mi sala</);
+  assert.equal((html.match(/<button /g) ?? []).length, 5);
+  assert.match(modeloChips(e, 'sala', 'en'), /data-seccion="sala" aria-pressed="true">My room</);
+});
+
+test('sin parlantes, un amplificador no lleva etiquetas', () => {
+  const e = estadoPorDefecto();
+  assert.deepEqual(etiquetasAmplificador(null, amp, disposicionDe(e), salaDe(e), e.lvl, 'es'), []);
+});
+
+test('la etiqueta de potencia y la de acople repiten lo que calcula el motor, para cada amplificador', () => {
+  const e = conCambios(estadoPorDefecto(), { lvl: 'alto' });
+  const sala = salaDe(e);
+  const d = disposicionDe(e);
+  const parlanteM = parlanteDelCatalogo(spk, 'es');
+  const vistos = new Set<string>();
+  for (const a of CATALOGO.amplificadores) {
+    const ampM = amplificadorDelCatalogo(a, 'es');
+    const pot = evaluarPotencia(parlanteM, ampM, d.distanciaEscuchaIzqM, d.distanciaEscuchaDerM, 'alto', Math.max(sala.anchoM, sala.largoM, sala.altoM)).severidad;
+    const conDato = [evaluarCarga(parlanteM, ampM).severidad, evaluarAmortiguamiento(parlanteM, ampM).severidad].filter((s) => s !== 'sin-datos');
+    const orden = { ok: 0, warn: 1, alert: 2 } as const;
+    const acople = conDato.length === 0 ? 'sin-datos' : conDato.reduce((x, y) => (orden[y as 'ok'] > orden[x as 'ok'] ? y : x));
+    const textoAcople = acople === 'sin-datos' ? es.sala3d.ampAcopleSinDatos : es.sala3d.ampAcople[acople as 'ok'];
+    assert.deepEqual(etiquetasAmplificador(spk, a, d, sala, 'alto', 'es'), [
+      { texto: es.sala3d.ampPotencia[pot], tono: pot },
+      { texto: textoAcople, tono: acople },
+    ]);
+    vistos.add(pot);
+  }
+  // El catálogo trae amplificadores con margen y sin margen para este parlante.
+  assert.ok(vistos.size >= 2, `se esperaban al menos dos severidades distintas, hubo ${[...vistos].join(', ')}`);
+});
+
+test('el equipo elegido muestra su nombre (ya trae la marca), sus datos y el botón para quitarlo', () => {
+  const html = modeloEquipoActual('spk', spk, 'es');
+  assert.match(html, /^<div class="cur">/);
+  assert.ok(html.includes(`<b>${spk.nombre.replace(/&/g, '&amp;')}</b>`));
+  assert.match(html, /<button type="button" class="quitar" data-quitar="spk">Quitar<\/button>/);
+  assert.doesNotMatch(html, /Fuente/);
+  assert.equal(modeloEquipoActual('spk', null, 'es'), '');
+});
+
+test('un equipo hallado en internet avisa que nadie lo revisó y muestra su fuente con un enlace seguro', () => {
+  const web = construirFuenteWeb('dac', 'Marca', 'Modelo 1', { salidaV: 2, impedanciaSalidaOhm: 100 }, 'https://ejemplo.com/ficha?a=1&b=2');
+  const html = modeloEquipoActual('dac', web, 'es');
+  assert.ok(html.includes(es.config.notaNoCurado));
+  assert.match(html, /<span class="fuente-web">Fuente: <a href="https:\/\/ejemplo\.com\/ficha\?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">ejemplo\.com<\/a><\/span>/);
+  // El buscador ya limpia los nombres, pero el panel escapa igual lo que viene de afuera.
+  assert.ok(modeloEquipoActual('dac', { ...web, nombre: 'Marca<x> Modelo 1' }, 'es').includes('<b>Marca&lt;x&gt; Modelo 1</b>'));
+  // Sin URL (ficha manual) o con un esquema que no es web, no hay enlace.
+  const manual = construirFuenteWeb('dac', 'Marca', 'Modelo 2', { salidaV: null, impedanciaSalidaOhm: null }, null);
+  assert.doesNotMatch(modeloEquipoActual('dac', manual, 'es'), /<a /);
+  const raro = { ...web, fuentes: ['javascript:alert(1)'] };
+  assert.doesNotMatch(modeloEquipoActual('dac', raro, 'es'), /<a /);
+});
+
+test('la sección de un equipo trae el buscador; el texto de ayuda cambia si ya hay uno elegido', () => {
+  const vacio = modeloSeccionEquipo('amp', null, 'es');
+  assert.match(vacio, /<input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="Buscar amplificador por marca o modelo" placeholder="Escribe marca o modelo">/);
+  assert.match(vacio, /<div id="res" aria-live="polite"><\/div>/);
+  assert.doesNotMatch(vacio, /class="cur"/);
+  const lleno = modeloSeccionEquipo('amp', amp, 'en');
+  assert.match(lleno, /class="cur"/);
+  assert.match(lleno, /placeholder="Change to another model"/);
+  // DAC y streamer avisan que son opcionales; parlantes y amplificador, no.
+  assert.ok(modeloSeccionEquipo('dac', null, 'es').includes(es.sala3d.notaOpcional));
+  assert.ok(!vacio.includes(es.sala3d.notaOpcional));
+});
+
+test('Mi sala: deslizadores con sus límites y valor, y grupos de botones con el elegido marcado', () => {
+  const e = conCambios(estadoPorDefecto(), { W: 3.6, H: 2.45, abiertaHacia: 'cerrada', piso: 'maderaLaminado' });
+  const html = modeloSeccionSala(e, false, 'es');
+  assert.match(html, /<label class="row" for="r-W"><span>Frente<\/span><input type="range" id="r-W" data-campo="W" min="2.5" max="7" step="0.1" value="3.6"><output id="o-W" for="r-W">3,6 m<\/output><\/label>/);
+  assert.match(html, /id="r-H" data-campo="H" min="2.2" max="3.5" step="0.05" value="2.45"><output id="o-H" for="r-H">2,45 m<\/output>/);
+  assert.match(html, /data-campo="abiertaHacia" data-valor="cerrada" aria-pressed="true"/);
+  assert.match(html, /data-campo="abiertaHacia" data-valor="izquierda" aria-pressed="false" aria-label="Abierta hacia la izquierda">Izq\.</);
+  // Cerrada: sin deslizador de zona abierta.
+  assert.doesNotMatch(html, /r-tamanoAperturaM/);
+  assert.match(html, /data-campo="piso" data-valor="maderaLaminado" aria-pressed="true">Madera laminado</);
+  assert.match(html, /data-campo="lvl" data-valor="mod" aria-pressed="true">Moderado</);
+  assert.match(html, /data-campo="genero" data-valor="jazzvocal" aria-pressed="true">Jazz\/Vocal</);
+  assert.match(html, /data-campo="apoyoParlantes" data-valor="atril" aria-pressed="true">En atriles</);
+  assert.match(html, /data-campo="asiento" data-valor="sillon" aria-pressed="true">Sillón</);
+  // Cada grupo se nombra por su rótulo (lectores de pantalla).
+  assert.match(html, /<p class="lab" id="lab-piso">Material del piso<\/p><div class="seg dos" role="group" aria-labelledby="lab-piso">/);
+  assert.ok(html.includes(es.sala3d.notaMover));
+  assert.ok(modeloSeccionSala(e, true, 'es').includes(es.sala3d.notaMoverLibre));
+});
+
+test('Mi sala abierta: aparece la zona abierta con su aviso de que sólo se dibuja', () => {
+  const e = conCambios(estadoPorDefecto(), { abiertaHacia: 'atras', tamanoAperturaM: 2.5 });
+  const html = modeloSeccionSala(e, false, 'en');
+  assert.match(html, /<label class="row" for="r-tamanoAperturaM"><span>Open area<\/span><input type="range" id="r-tamanoAperturaM" data-campo="tamanoAperturaM" min="1" max="6" step="0.1" value="2.5"><output id="o-tamanoAperturaM" for="r-tamanoAperturaM">2.5 m<\/output>/);
+  assert.ok(html.includes(en.sala3d.zonaAbiertaNota));
+});
+
+test('la frase: lo que falta mientras no hay parlantes y amplificador; después, el veredicto del motor', () => {
+  assert.deepEqual(fraseResultado({ spk: false, amp: false }, null, 'es'), { titulo: es.sala3d.fraseSinEquipos, subtitulo: es.sala3d.fraseSinEquiposSub, tono: null });
+  assert.deepEqual(fraseResultado({ spk: true, amp: false }, null, 'es'), { titulo: es.sala3d.fraseFaltaAmp, subtitulo: es.sala3d.fraseFaltaSub, tono: null });
+  assert.deepEqual(fraseResultado({ spk: false, amp: true }, null, 'en'), { titulo: en.sala3d.fraseFaltaSpk, subtitulo: en.sala3d.fraseFaltaSub, tono: null });
+  const v = calcularVeredicto({
+    potencia: 'warn',
+    carga: 'ok',
+    amortiguamiento: 'sin-datos',
+    puenteStreamer: null,
+    recorridoStreamer: null,
+    puenteDac: null,
+    recorridoDac: null,
+    modos: 'ok',
+    reverberacion: 'ok',
+    acoplamientoModal: 'ok',
+    filtroPeine: 'ok',
+    asimetria: 'ok',
+    anguloEscucha: 'ok',
+  });
+  // Mismo veredicto y mismas plantillas que la vista simple, pero los grupos
+  // en palabras: aquí no hay tarjetas llamadas «Potencia» o «Sala».
+  assert.deepEqual(fraseResultado({ spk: true, amp: true }, v, 'es'), {
+    titulo: tituloYSubtextoVeredicto(v, 'es').tituloHtml,
+    subtitulo: 'El sistema funciona, pero conviene atender la potencia.',
+    tono: 'warn',
+  });
+  const base = { potencia: 'ok', carga: 'ok', amortiguamiento: 'sin-datos', puenteStreamer: null, recorridoStreamer: null, puenteDac: null, recorridoDac: null, modos: 'ok', reverberacion: 'ok', acoplamientoModal: 'ok', filtroPeine: 'ok', asimetria: 'ok', anguloEscucha: 'ok' } as const;
+  const dos = calcularVeredicto({ ...base, carga: 'warn', modos: 'warn' });
+  assert.equal(fraseResultado({ spk: true, amp: true }, dos, 'es').subtitulo, 'El sistema funciona, pero conviene atender el acople eléctrico y la sala.');
+  assert.equal(fraseResultado({ spk: true, amp: true }, dos, 'en').subtitulo, "The system works, but it's worth addressing the electrical match and the room.");
+  const critico = calcularVeredicto({ ...base, potencia: 'alert' });
+  assert.deepEqual(fraseResultado({ spk: true, amp: true }, critico, 'es'), {
+    titulo: es.motor.veredicto.tituloAlert,
+    subtitulo: 'Se detectaron incompatibilidades críticas en la potencia.',
+    tono: 'alert',
+  });
+  const todoBien = calcularVeredicto(base);
+  assert.deepEqual(fraseResultado({ spk: true, amp: true }, todoBien, 'en'), { titulo: en.motor.veredicto.tituloOk, subtitulo: en.motor.veredicto.subtextoOk, tono: 'ok' });
+  // La vista simple sigue nombrando sus tarjetas.
+  assert.equal(tituloYSubtextoVeredicto(dos, 'es').subtextoHtml, 'El sistema funciona, pero conviene atender Acople eléctrico y Sala.');
+});
+
+test('resolverEquipo busca primero lo hallado en esta página y después el catálogo', () => {
+  assert.equal(resolverEquipo('spk', spk.id), spk);
+  assert.equal(resolverEquipo('amp', amp.id), amp);
+  assert.equal(resolverEquipo('dac', CATALOGO.dacs[0]!.id), CATALOGO.dacs[0]);
+  assert.equal(resolverEquipo('streamer', CATALOGO.streamers[0]!.id), CATALOGO.streamers[0]);
+  // Un DAC no se resuelve como parlante, ni un id desconocido.
+  assert.equal(resolverEquipo('spk', CATALOGO.dacs[0]!.id), null);
+  assert.equal(resolverEquipo('amp', 'no-existe'), null);
+  const web = construirFuenteWeb('streamer', 'Marca', 'Red 9', { salidaV: null, impedanciaSalidaOhm: null }, null);
+  registrarEquipo(web);
+  assert.equal(resolverEquipo('streamer', web.id), web);
+});

@@ -67,11 +67,17 @@ export interface DisposicionVisualSala3d {
   streamer: EquipoVisual<FormaFuente>;
   dac: EquipoVisual<FormaFuente>;
   apoyoParlantes: ApoyoParlantes;
+  /** Con los parlantes «sobre el mueble»: un solo mueble para parlantes y
+   * equipos, como en la maqueta — va de un parlante al otro (más
+   * `SOBRANTE_MUEBLE_M` a cada lado) y el amplificador, el streamer y el DAC
+   * van en él, girando con él. Un parlante de columna no lleva mueble.
+   * `anguloRad`: dirección parlante izquierdo → derecho, en el plano. */
+  mueble: { visible: boolean; centro: Punto; anguloRad: number; anchoM: number };
   asiento: { tipo: AsientoTipo; posicion: Punto };
   /** Mueble genérico de la sala (el "comedor" de sala3d-especificacion.md,
    * "Mover y mirar") — sin `forma`/`presente`: no es equipo de catálogo, es
    * mobiliario siempre presente, igual que el rack. */
-  mesa: { posicion: Punto };
+  mesa: { posicion: Punto; visible: boolean };
   /** Altura de oído/parlante asumida (`disp.alturaM`) — para plantar los
    * parlantes y el punto dulce a esa altura en Z. */
   alturaEscuchaM: number;
@@ -121,13 +127,49 @@ export const MARGEN_MESA_M = 0.6;
  */
 export const MARGEN_RACK_M = MARGEN_MURO_MIN_M + ANCLA_RACK_SEPARACION_M;
 
+/** Cuánto sobra el mueble de los parlantes más allá del centro de cada uno
+ * (ilustrativo, como todo el mobiliario: no es una regla física). */
+const SOBRANTE_MUEBLE_M = 0.25;
+
 export interface EquiposElegidos {
   amplificador: { presente: boolean; forma: FormaAmplificador };
   streamer: { presente: boolean; forma: FormaFuente };
   dac: { presente: boolean; forma: FormaFuente };
 }
 
-function limitesDesdeApertura(sala: Sala, abiertaHacia: AbiertaHacia, tamanoAperturaM: number): LimitesSala {
+/** Recorte de un punto contra los límites ya extendidos por la apertura —
+ * para la mesa, que puede quedar en la zona abierta (fuera de la `Sala` del
+ * motor, que es la que usa `clampPosicionParlante`). */
+export function clampEnLimites(p: Punto, limites: LimitesSala, margen: number): Punto {
+  const cx = (limites.x0 + limites.x1) / 2;
+  const cy = (limites.y0 + limites.y1) / 2;
+  const x = limites.x1 - limites.x0 > 2 * margen ? Math.min(Math.max(p.x, limites.x0 + margen), limites.x1 - margen) : cx;
+  const y = limites.y1 - limites.y0 > 2 * margen ? Math.min(Math.max(p.y, limites.y0 + margen), limites.y1 - margen) : cy;
+  return { x, y };
+}
+
+/** La mesa (el «comedor» de la maqueta) vive en la zona abierta y sólo se
+ * dibuja si ahí cabe entera: mesa cuadrada con sus cuatro sillas, de
+ * 2 × `MARGEN_MESA_M` de lado. */
+export function mesaVisible(abiertaHacia: AbiertaHacia, tamanoAperturaM: number): boolean {
+  return abiertaHacia !== 'cerrada' && tamanoAperturaM >= 2 * MARGEN_MESA_M;
+}
+
+function mesaPorDefecto(sala: Sala, abiertaHacia: AbiertaHacia, tamanoAperturaM: number): Punto {
+  switch (abiertaHacia) {
+    case 'atras':
+      return { x: sala.anchoM / 2, y: sala.largoM + tamanoAperturaM / 2 };
+    case 'izquierda':
+      return { x: -tamanoAperturaM / 2, y: sala.largoM / 2 };
+    case 'derecha':
+      return { x: sala.anchoM + tamanoAperturaM / 2, y: sala.largoM / 2 };
+    case 'cerrada':
+    default:
+      return { x: sala.anchoM - MARGEN_MESA_M, y: sala.largoM - MARGEN_MESA_M };
+  }
+}
+
+export function limitesDeSala(sala: Sala, abiertaHacia: AbiertaHacia, tamanoAperturaM: number): LimitesSala {
   const base: LimitesSala = { x0: 0, x1: sala.anchoM, y0: 0, y1: sala.largoM, altoM: sala.altoM };
   switch (abiertaHacia) {
     case 'atras':
@@ -207,7 +249,7 @@ export function construirDisposicionVisual(
   /** Posición de la mesa; sin ella, el ancla fija de siempre. */
   mesaPosicion?: Punto
 ): DisposicionVisualSala3d {
-  const limites = limitesDesdeApertura(sala, estadoSala.abiertaHacia, estadoSala.tamanoAperturaM);
+  const limites = limitesDeSala(sala, estadoSala.abiertaHacia, estadoSala.tamanoAperturaM);
   const muros = construirMuros(
     sala,
     limites,
@@ -216,8 +258,23 @@ export function construirDisposicionVisual(
     { frontal: estadoSala.elementoMuroFrontal, posterior: estadoSala.elementoMuroPosterior, izquierdo: estadoSala.elementoMuroIzquierdo, derecho: estadoSala.elementoMuroDerecho }
   );
 
-  const rack = rackPosicion ?? { x: sala.anchoM / 2, y: ANCLA_RACK_OFFSET_FRENTE_M };
-  const mesa = mesaPosicion ?? { x: sala.anchoM - MARGEN_MESA_M, y: sala.largoM - MARGEN_MESA_M };
+  // Parlantes sobre el mueble: los equipos van en ese mismo mueble, entre
+  // los dos parlantes, y siguen su giro; la posición guardada del rack se
+  // conserva para cuando vuelvan a los atriles.
+  const izq = disposicion.parlanteIzq;
+  const der = disposicion.parlanteDer;
+  const largo = Math.hypot(der.x - izq.x, der.y - izq.y);
+  const ux = largo > 0 ? (der.x - izq.x) / largo : 1;
+  const uy = largo > 0 ? (der.y - izq.y) / largo : 0;
+  const mueble = {
+    visible: estadoSala.apoyoParlantes === 'mueble' && parlanteIzqElegido.forma !== 'columna',
+    centro: { x: (izq.x + der.x) / 2, y: (izq.y + der.y) / 2 },
+    anguloRad: Math.atan2(der.y - izq.y, der.x - izq.x),
+    anchoM: largo + 2 * SOBRANTE_MUEBLE_M,
+  };
+  const rack = mueble.visible ? { ...mueble.centro } : (rackPosicion ?? { x: sala.anchoM / 2, y: ANCLA_RACK_OFFSET_FRENTE_M });
+  const dirRack = mueble.visible ? { x: ux, y: uy } : { x: 1, y: 0 };
+  const mesa = clampEnLimites(mesaPosicion ?? mesaPorDefecto(sala, estadoSala.abiertaHacia, estadoSala.tamanoAperturaM), limites, MARGEN_MESA_M);
 
   return {
     limites,
@@ -227,11 +284,12 @@ export function construirDisposicionVisual(
     parlanteIzq: { presente: parlanteIzqElegido.presente, forma: parlanteIzqElegido.forma, posicion: disposicion.parlanteIzq },
     parlanteDer: { presente: parlanteDerElegido.presente, forma: parlanteDerElegido.forma, posicion: disposicion.parlanteDer },
     amplificador: { presente: equipos.amplificador.presente, forma: equipos.amplificador.forma, posicion: rack },
-    streamer: { presente: equipos.streamer.presente, forma: equipos.streamer.forma, posicion: { x: rack.x - ANCLA_RACK_SEPARACION_M, y: rack.y } },
-    dac: { presente: equipos.dac.presente, forma: equipos.dac.forma, posicion: { x: rack.x + ANCLA_RACK_SEPARACION_M, y: rack.y } },
+    streamer: { presente: equipos.streamer.presente, forma: equipos.streamer.forma, posicion: { x: rack.x - dirRack.x * ANCLA_RACK_SEPARACION_M, y: rack.y - dirRack.y * ANCLA_RACK_SEPARACION_M } },
+    dac: { presente: equipos.dac.presente, forma: equipos.dac.forma, posicion: { x: rack.x + dirRack.x * ANCLA_RACK_SEPARACION_M, y: rack.y + dirRack.y * ANCLA_RACK_SEPARACION_M } },
     apoyoParlantes: estadoSala.apoyoParlantes,
+    mueble,
     asiento: { tipo: estadoSala.asiento, posicion: disposicion.puntoDulce },
-    mesa: { posicion: mesa },
+    mesa: { posicion: mesa, visible: mesaVisible(estadoSala.abiertaHacia, estadoSala.tamanoAperturaM) },
     alturaEscuchaM: disposicion.alturaM,
   };
 }
