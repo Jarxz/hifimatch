@@ -8,11 +8,12 @@ import { en } from './en.ts';
 import { leerRuta } from './idioma.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-// apps/web/src/idioma/idioma.test.ts -> apps/web/index.html (y ar.html,
-// página propia con su propio entry de Vite — ver vite.ar.config.ts).
-// Concatenados: cualquier data-i18n nuevo en cualquiera de los dos se
-// valida con la misma pasada, sin duplicar la lógica de extracción.
-const HTML = readFileSync(join(__dirname, '..', '..', 'index.html'), 'utf8') + '\n' + readFileSync(join(__dirname, '..', '..', 'ar.html'), 'utf8');
+// apps/web/src/idioma/idioma.test.ts -> apps/web/index.html (y ar.html y
+// sala3d.html, páginas propias con su propio entry de Vite — ver
+// vite.ar.config.ts). Concatenados: cualquier data-i18n nuevo en cualquiera
+// de los tres se valida con la misma pasada, sin duplicar la lógica de
+// extracción.
+const HTML = ['index.html', 'ar.html', 'sala3d.html'].map((archivo) => readFileSync(join(__dirname, '..', '..', archivo), 'utf8')).join('\n');
 
 function extraerClaves(atributo: string): string[] {
   const re = new RegExp(`${atributo}="([^"]+)"`, 'g');
@@ -50,7 +51,6 @@ test('leerRuta tira si la clave resuelve a un objeto o función, no a un string'
 test('data-i18n-html sólo se usa donde el texto realmente lleva HTML (footer + guía de conceptos)', () => {
   assert.deepEqual(CLAVES_HTML, [
     'resultado.footer.html',
-    'resultado.plano.hintArrastreHtml',
     // Guía por temas: el orden es el de index.html (Leer el resultado → Equipos y
     // señal → Sala y disposición → Fuentes y confianza).
     'info.veredicto.cuerpoHtml',

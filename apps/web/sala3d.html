@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="description" content="Mover parlantes, asiento, rack y mesa en 3D y volver con la disposición nueva al análisis de The Hifi Match.">
+<link rel="canonical" href="https://www.thehifimatch.com/sala3d.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="The Hifi Match">
+<meta property="og:title" content="The Hifi Match · Mover en 3D">
+<meta property="og:description" content="Mover parlantes, asiento, rack y mesa en 3D y volver con la disposición nueva al análisis de The Hifi Match.">
+<meta property="og:url" content="https://www.thehifimatch.com/sala3d.html">
+<title>The Hifi Match · Mover en 3D</title>
+</head>
+<body>
+
+<h1 data-i18n="sala3d.encabezado">Mover parlantes y asiento en 3D</h1>
+<p class="aviso" data-i18n="sala3d.aviso">Arrastrar un parlante, el asiento, el rack (amplificador, streamer y DAC juntos) o la mesa prueba otra disposición. Al tocar «Listo» esa posición vuelve al análisis.</p>
+
+<div id="sala3d-contenedor">
+  <canvas id="sala3d-canvas"></canvas>
+  <p id="sala3d-sin-webgl" class="hidden" data-i18n="sala3d.sinWebgl">Este navegador no soporta WebGL.</p>
+</div>
+<div id="sala3d-controles">
+  <button type="button" id="btn-sala3d-modo" data-i18n="sala3d.botonPlanta">Planta</button>
+  <button type="button" id="btn-sala3d-centrar" data-i18n="sala3d.botonCentrar">Centrar</button>
+  <button type="button" id="btn-sala3d-listo" data-i18n="sala3d.botonListo">Listo</button>
+</div>
+
+<script type="module" src="./src/sala3d/entrada.ts"></script>
+</body>
+</html>

@@ -663,11 +663,10 @@ export const es = {
       vistaSuperior: 'Superior',
       pestanaOriginal: 'Análisis original',
       pestanaModificado: 'Modificado',
-      hintArrastreHtml: 'En esta vista se puede mover los parlantes para probar otra disposición, <button type="button" id="btn-recalcular">RECALCULAR</button> y comparar con Análisis original.',
+      moverEn3dBoton: 'Mover en 3D',
       candadoAria: 'Candado del punto de escucha',
       candadoCerrado: 'Candado cerrado',
       candadoAbierto: 'Candado abierto',
-      hintAsiento: 'Candado abierto: el punto de escucha también se puede arrastrar, de forma independiente de los parlantes.',
       candadoComparadorAviso:
         'Análisis original y Modificado usan un método distinto para el punto de escucha (candado cerrado/abierto) — una diferencia entre ambos puede deberse a eso, no sólo a la posición.',
       referenciaSimetrica: 'posición simétrica de referencia',
@@ -752,6 +751,23 @@ export const es = {
       'En iPhone, "Ver en AR" coloca un modelo de la sala calculada con las medidas ya ingresadas en la web — no mide la sala real como sí hace la versión de Android. La posición y la escala se ajustan con los gestos propios de AR Quick Look (arrastrar, pellizcar), sin calibración adicional de este sitio.',
     quickLookPreparando: 'Preparando el modelo…',
     quickLookError: 'No se pudo preparar el modelo para AR. Conviene volver al análisis e intentarlo de nuevo.',
+  },
+
+  // sala3d.html — página aparte (ADR-011, three.js no puede entrar al
+  // grafo de main.ts). Arrastrar un parlante, el asiento, el rack
+  // (amplificador+streamer+DAC) o la mesa; "Listo" vuelve al análisis con
+  // la posición nueva (ver sala3d/entrada.ts).
+  sala3d: {
+    titulo: 'The Hifi Match · Mover en 3D',
+    encabezado: 'Mover parlantes y asiento en 3D',
+    aviso: 'Arrastrar un parlante, el asiento, el rack (amplificador, streamer y DAC juntos) o la mesa prueba otra disposición. Al tocar «Listo» esa posición vuelve al análisis.',
+    sinWebgl: 'Este navegador no soporta WebGL.',
+    botonPlanta: 'Planta',
+    botonVer3d: 'Ver 3D',
+    botonCentrar: 'Centrar',
+    botonListo: 'Listo',
+    noSoportadoTitulo: 'Vista 3D no disponible',
+    noSoportadoCuerpo: 'Esta función necesita el sitio en línea — no funciona al abrir una copia descargada de la página directamente desde el disco.',
   },
 
   motor: {

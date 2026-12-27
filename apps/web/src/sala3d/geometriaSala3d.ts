@@ -14,6 +14,7 @@
  * que el incremento de arrastre les dé una posición real movible.
  */
 import type { Sala, DisposicionSala, Punto } from '../../../../packages/engine/src/sala.ts';
+import { MARGEN_MURO_MIN_M } from '../../../../packages/engine/src/sala.ts';
 import type { MaterialMuro, MaterialPiso, MaterialTecho } from '../../../../packages/engine/src/reverberacion.ts';
 import type { AbiertaHacia, ElementoMuro, ApoyoParlantes, AsientoTipo } from '../estado.ts';
 import type { FormaParlante, FormaAmplificador, FormaFuente } from '../../../../packages/data/src/forma.ts';
@@ -82,7 +83,7 @@ export interface DisposicionVisualSala3d {
  * (es mobiliario, no acústica: no hay `Sala`/`DisposicionSala` que la
  * calcule, a diferencia de parlantes/asiento). `construirDisposicionVisual`
  * usa estas anclas sólo cuando quien llama no pasa una posición propia
- * (`rackPosicion`/`mesaPosicion`) — ese override es cómo `entradaPrueba.ts`
+ * (`rackPosicion`/`mesaPosicion`) — ese override es cómo `entrada.ts`
  * aplica un arrastre, mismo criterio que ya usan ahí `calcularDisposicionManual`/
  * `calcularDisposicionAsientoManual` para parlantes/asiento, pero resuelto
  * ACÁ (no en `sala.ts`) porque no es una regla física. `posicionRack`/
@@ -91,7 +92,7 @@ export interface DisposicionVisualSala3d {
  */
 const ANCLA_RACK_OFFSET_FRENTE_M = 0.3;
 /** Separación en X entre el centro del rack (amplificador) y streamer/DAC.
- * Exportada: `entradaPrueba.ts` la necesita para ampliar el margen de
+ * Exportada: `entrada.ts` la necesita para ampliar el margen de
  * recorte del rack (ver su comentario — clampear sólo el centro no alcanza
  * cuando hay sub-ítems desplazados). */
 export const ANCLA_RACK_SEPARACION_M = 0.3;
@@ -105,10 +106,20 @@ export const ANCLA_RACK_SEPARACION_M = 0.3;
  * fuera de la sala — confirmado visualmente al arrastrarla a una esquina
  * en la verificación de este incremento. Un solo margen (el mayor de medio
  * ancho y medio fondo) alcanza para los dos ejes, con algo de aire de
- * sobra en el eje corto. Exportada: `entradaPrueba.ts` la usa igual para
+ * sobra en el eje corto. Exportada: `entrada.ts` la usa igual para
  * ampliar el margen de arrastre.
  */
 export const MARGEN_MESA_M = 0.6;
+/**
+ * Margen de recorte del CENTRO del rack: el rack no es un punto, streamer y
+ * DAC se dibujan a ±`ANCLA_RACK_SEPARACION_M` de ese centro, así que con el
+ * margen normal de pared (`MARGEN_MURO_MIN_M`) un sub-ítem asomaría fuera de
+ * la sala (confirmado arrastrando el rack a una esquina). Exportado porque lo
+ * usan los dos extremos del arrastre: `entrada.ts` (al arrastrar) y
+ * `retorno.ts` (al validar lo que vuelve a `main.ts`) — un solo valor, nunca
+ * dos copias que puedan separarse.
+ */
+export const MARGEN_RACK_M = MARGEN_MURO_MIN_M + ANCLA_RACK_SEPARACION_M;
 
 export interface EquiposElegidos {
   amplificador: { presente: boolean; forma: FormaAmplificador };

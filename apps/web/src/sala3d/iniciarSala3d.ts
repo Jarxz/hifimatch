@@ -32,7 +32,7 @@ export type ObjetivoArrastreSala3d = 'parlanteIzq' | 'parlanteDer' | 'asiento' |
 
 export interface CallbacksArrastreSala3d {
   /** `puntoM` ya está en el marco de sala.ts (x=ancho, y=profundidad) —
-   * quien llama decide qué disposición recalcular (ver entradaPrueba.ts);
+   * quien llama decide qué disposición recalcular (ver entrada.ts);
    * este módulo no sabe de `calcularDisposicionManual` ni de `Sala`. */
   onArrastrar(objetivo: ObjetivoArrastreSala3d, puntoM: Punto): void;
   onSoltar(): void;

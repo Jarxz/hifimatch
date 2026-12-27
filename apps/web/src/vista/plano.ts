@@ -43,10 +43,10 @@ const MAX_ANCHO_PROYECCION = 560;
 const MAX_ALTO_PROYECCION = 460;
 
 /** pad/scale que usa la vista Superior (`sx=x, sy=y`, sin trigonometría) —
- * expuesto para que la capa de arrastre (`vista/arrastre.ts`) pueda
- * invertir/derivar coordenadas de pantalla a metros de sala sin duplicar
- * esta cuenta. `construirPlanoSvg` llama a esta misma función para esa
- * vista, así que dibujo y arrastre nunca pueden desincronizarse. */
+ * exportado para probarlo aparte (`plano.test.ts`). `construirPlanoSvg`
+ * llama a esta misma función para esa vista, así que lo que se prueba es lo
+ * que se dibuja. (Antes también lo usaba la capa de arrastre del plano,
+ * `vista/arrastre.ts`, retirada cuando el arrastre pasó a la vista 3D.) */
 export function proyeccionSuperior(sala: Sala): { pad: number; scale: number } {
   const anchoSpan = Math.max(sala.anchoM, 0.5);
   const altoSpan = Math.max(sala.largoM, 0.5);

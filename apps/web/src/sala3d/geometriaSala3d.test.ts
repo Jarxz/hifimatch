@@ -149,7 +149,7 @@ test('construirDisposicionVisual: con mesaPosicion, la mesa se mueve ahí sin af
   assert.deepEqual(v.amplificador.posicion, { x: SALA.anchoM / 2, y: 0.3 });
 });
 
-test('construirDisposicionVisual: el rack no es un punto — con el centro apenas a MARGEN_MURO_MIN_M+ANCLA_RACK_SEPARACION_M de la pared (el margen ampliado que usa entradaPrueba.ts al arrastrar), streamer/DAC quedan justo dentro, nunca negativos', () => {
+test('construirDisposicionVisual: el rack no es un punto — con el centro apenas a MARGEN_MURO_MIN_M+ANCLA_RACK_SEPARACION_M de la pared (el margen ampliado que usa entrada.ts al arrastrar), streamer/DAC quedan justo dentro, nunca negativos', () => {
   const xCentroEnElLimite = MARGEN_MURO_MIN_M + ANCLA_RACK_SEPARACION_M;
   const v = construirDisposicionVisual(
     SALA,

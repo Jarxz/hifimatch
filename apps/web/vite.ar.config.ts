@@ -27,14 +27,15 @@ import { defineConfig } from 'vite';
  * mismo CSP script-src 'self' de vercel.json sin necesitar excepción
  * ninguna (mismo motivo por el que ar.html ya pasa esa CSP hoy).
  *
- * sala3d-prueba.html se suma al mismo entry por el mismo motivo de fondo
- * (depende de three.js, nunca puede inlinearse en index.html — confirmado
- * con un build real: un `import('three')` dinámico detrás de una condición
- * en runtime igual terminó adentro de dist/index.html y disparó el canario
- * de verificar-build.mjs). Es la ruta de prueba del incremento "escena 3D
- * estática" de sala-3d — lee la sala/equipos de la query string
- * (sala3d/estadoUrlPrueba.ts), no en vivo desde main.ts: son documentos
- * HTML separados. Sin ningún link desde index.html/ar.html.
+ * sala3d.html se suma al mismo entry por el mismo motivo de fondo (depende
+ * de three.js, nunca puede inlinearse en index.html — confirmado con un
+ * build real: un `import('three')` dinámico detrás de una condición en
+ * runtime igual terminó adentro de dist/index.html y disparó el canario de
+ * verificar-build.mjs). Página real del sitio (no de prueba): main.ts
+ * (irAMoverEn3d) arma la sala/equipos/posición actual y navega aquí por la
+ * URL (sala3d/estadoUrl.ts); la vuelta usa localStorage + history.back()
+ * (ver sala3d/entrada.ts, guardarYvolver) — son documentos HTML separados,
+ * no hay memoria de JS que compartir entre ambos de otra forma.
  */
 export default defineConfig({
   base: './',
@@ -42,7 +43,7 @@ export default defineConfig({
     target: 'es2022',
     outDir: 'dist',
     emptyOutDir: false,
-    rollupOptions: { input: ['ar.html', 'prototipo-ar.html', 'sala3d-prueba.html'] },
+    rollupOptions: { input: ['ar.html', 'prototipo-ar.html', 'sala3d.html'] },
     sourcemap: false,
   },
 });

@@ -550,11 +550,10 @@ export const en: Textos = {
       vistaSuperior: 'Top',
       pestanaOriginal: 'Original analysis',
       pestanaModificado: 'Modified',
-      hintArrastreHtml: 'In this view you can move the speakers to try a different layout, <button type="button" id="btn-recalcular">RECALCULATE</button> and compare with Original analysis.',
+      moverEn3dBoton: 'Move in 3D',
       candadoAria: 'Listening-spot padlock',
       candadoCerrado: 'Padlock locked',
       candadoAbierto: 'Padlock open',
-      hintAsiento: 'Padlock open: the listening spot can also be dragged, independently of the speakers.',
       candadoComparadorAviso:
         'Original analysis and Modified use a different method for the listening spot (padlock locked/open) — a difference between the two may come from that, not only from position.',
       referenciaSimetrica: 'symmetric reference position',
@@ -631,6 +630,19 @@ export const en: Textos = {
       'On iPhone, "View in AR" places a model of the calculated room using the measurements already entered on the site — it does not measure the real room the way the Android version does. Position and scale are adjusted with AR Quick Look’s own gestures (drag, pinch), without any extra calibration from this site.',
     quickLookPreparando: 'Preparing the model…',
     quickLookError: 'The AR model could not be prepared. Go back to the analysis and try again.',
+  },
+
+  sala3d: {
+    titulo: 'The Hifi Match · Move in 3D',
+    encabezado: 'Move speakers and seat in 3D',
+    aviso: 'Drag a speaker, the seat, the rack (amplifier, streamer and DAC together) or the table to try another layout. Tapping "Done" brings that position back to the analysis.',
+    sinWebgl: 'This browser does not support WebGL.',
+    botonPlanta: 'Top',
+    botonVer3d: 'View 3D',
+    botonCentrar: 'Center',
+    botonListo: 'Done',
+    noSoportadoTitulo: '3D view not available',
+    noSoportadoCuerpo: 'This feature needs the site online — it does not work when opening a downloaded copy of the page directly from disk.',
   },
 
   motor: {

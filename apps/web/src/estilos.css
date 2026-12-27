@@ -609,38 +609,30 @@ body{background:var(--bg); color:var(--text); font-family:var(--sans); font-size
    justify-content:space-between (el de .rline por defecto, que empujaría
    el grupo de vistas pegado al borde derecho de la tarjeta), acá el
    arranque es flex-start normal — quedan en fila con el gap normal de
-   .rline. Recalcular ya no vive en esta fila: es texto clicable dentro
-   de la frase de #plan-hint (ver más abajo), no un botón aparte. */
+   .rline. */
 .plan-toprow{justify-content:flex-start}
 /* Botones más angostos SÓLO en esta fila (no todos los .segs del sitio —
    Nivel de escucha, Género musical, ES/EN, etc. no deberían encogerse):
-   con "Modificado" visible (tras el primer Recalcular) esta fila suma un
+   con "Modificado" visible (tras el primer recálculo) esta fila suma un
    3er botón a #tabs-analisis, y a los anchos de tarjeta más angostos el
    conjunto completo (pestañas + 4 vistas) pasaba de largo el ancho
    disponible. Bajar el padding horizontal da margen extra para que no
    vuelva a pasar con textos más largos en otro idioma. */
 .plan-toprow .segs button{padding:9px 12px}
-.plan-hint{font-size:12px; color:var(--dim); margin-top:6px}
-#plan-hint b{color:var(--warn); font-weight:600}
-/* RECALCULAR vive como <button> real dentro de la frase de #plan-hint —
-   se ve y actúa como el resto del texto en negrita/mayúscula (mismo
-   tratamiento que tenía el <b> que reemplaza), pero es clicable: sin
-   chrome de botón (fondo, borde), sólo subrayado al pasar el mouse/foco
-   como única señal de que es interactivo. */
-#btn-recalcular{background:transparent; border:0; padding:0; font:inherit; font-weight:600; color:var(--warn); cursor:pointer; text-decoration:underline; text-decoration-color:transparent; transition:text-decoration-color .2s cubic-bezier(.22,.61,.36,1)}
-#btn-recalcular:hover, #btn-recalcular:focus-visible{text-decoration-color:var(--warn)}
+/* plano.ts sigue emitiendo esta clase cuando se lo llama con `editable`
+   (lo cubre plano.test.ts), aunque main.ts ya no lo use: el arrastre vive
+   en la vista 3D (sala3d.html). */
 .parlante-arrastrable{cursor:grab; touch-action:none}
 
-/* Candado del punto de escucha: mismo marco que #btn-recalcular ganó
-   (borde de línea gris) — abierto se tiñe de dorado, mismo criterio que
-   cualquier control "activado" del sitio (.segs button[aria-pressed=true]). */
+/* Candado del punto de escucha: borde de línea gris — abierto se tiñe de
+   dorado, mismo criterio que cualquier control "activado" del sitio
+   (.segs button[aria-pressed=true]). */
 .candado-btn{display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line2); border-radius:6px; padding:6px 12px; margin-left:auto; transition:border-color .2s cubic-bezier(.22,.61,.36,1), color .2s cubic-bezier(.22,.61,.36,1)}
 .candado-btn[aria-pressed="true"]{border-color:var(--warn); color:var(--warn)}
 /* Ícono de líneas (stroke:currentColor) en vez de emoji — hereda el
    mismo color que el texto del botón, cambia junto con él al abrir
    (ver [aria-pressed="true"] arriba). */
 .candado-icono{flex:0 0 auto; width:14px; height:14px}
-#plan-hint-asiento{color:var(--warn)}
 .candado-comparador-aviso{border-left:2px solid var(--warn); background:rgba(199,173,124,.06); padding:8px 12px; color:var(--dim)}
 
 /* En teléfono/tablet, #tabs-analisis + el grupo de 4 botones de vista no
@@ -859,6 +851,23 @@ html:has(#ar-canvas), html:has(#ar-canvas) body{height:100%; overflow:hidden}
 .ar-hud p{margin:0 0 6px; font-size:13.5px; color:var(--text)}
 .ar-hud .ar-aviso-chico{font-size:11px; color:var(--faint); margin:4px 0}
 .ar-hud .back{margin-top:8px}
+
+/* Sala 3D (sala3d.html) — página propia, servida por red (ver
+   vite.ar.config.ts), mismo motivo que ar.html: `three` nunca puede entrar
+   al grafo de main.ts (ADR-011). A diferencia de AR, el lienzo no es
+   pantalla completa: vive en un contenedor de aspect-ratio fijo dentro del
+   flujo normal del documento — body ya hereda fondo/texto de la regla
+   compartida de arriba, aquí sólo lo que es propio de esta página. */
+body:has(#sala3d-canvas){padding:20px 20px calc(20px + env(safe-area-inset-bottom))}
+body:has(#sala3d-canvas) h1{font-size:17px; font-weight:500; letter-spacing:.01em; margin:0 0 6px}
+body:has(#sala3d-canvas) p.aviso{font-size:13px; color:var(--dim); line-height:1.5; max-width:62ch; margin:0 0 18px}
+#sala3d-contenedor{position:relative; width:100%; max-width:900px; aspect-ratio:4/3; border:1px solid var(--line2); background:var(--panel)}
+#sala3d-canvas{width:100%; height:100%; display:block; touch-action:none}
+#sala3d-sin-webgl{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:24px; margin:0; text-align:center; font-size:14px; color:var(--dim)}
+#sala3d-controles{display:flex; gap:10px; flex-wrap:wrap; margin-top:14px}
+#sala3d-controles button{padding:10px 16px; border:1px solid var(--line2); border-radius:0; background:transparent; color:var(--text); font:inherit; font-size:12px; letter-spacing:.04em; text-transform:uppercase; cursor:pointer}
+#sala3d-controles button:hover{border-color:var(--text)}
+#btn-sala3d-listo{border-color:var(--dorado); color:var(--dorado)}
 
 /* PORTADA EDITORIAL — estructura de la propuesta de Codex (maqueta "portada
    acústica") adaptada a la portada real. Nació scopeada sólo a #s-splash;
@@ -1316,7 +1325,7 @@ dialog.equipo-dialogo{max-width:640px; width:calc(100% - 32px); padding:26px; ba
 #s-results .chainitem{border-bottom-color:var(--pc-line)}
 #s-results .blk h3{color:var(--pc-dim)}
 #s-sala .candado-btn[aria-pressed="true"]{border-color:var(--paper); color:var(--paper)}
-#s-sala .plan-hint, #s-sala .legend{color:var(--pc-dim)}
+#s-sala .legend{color:var(--pc-dim)}
 
 /* Configurar: selección activa sin dorado */
 #s-config .cfg-segbloque .cfg-seg3 button[aria-pressed=true]{background:rgba(239,237,231,.1); color:var(--paper); font-weight:500; box-shadow:none}

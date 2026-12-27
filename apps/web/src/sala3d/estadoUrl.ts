@@ -1,12 +1,12 @@
 /**
- * Handoff por query string para `sala3d-prueba.html` — mismo criterio que
+ * Handoff por query string para `sala3d.html` — mismo criterio que
  * `ar/estadoUrl.ts` (robusto ante pestaña nueva, inspeccionable, testeable
  * con `node --test` sin DOM), pero decodificación SIEMPRE completa: ante un
  * valor ausente o inválido, cae al valor por defecto de ESE campo en vez de
- * invalidar la página entera — esta es una ruta de prueba interna (pensada
- * para abrirse sin parámetros y ver algo razonable), no el traspaso real
- * index.html→ar.html, donde una sala corrupta sí debe avisar en vez de
- * inventar.
+ * invalidar la página entera — esta página está pensada para abrirse sin
+ * parámetros y ver algo razonable (abrirla a mano, compartir un link), a
+ * diferencia del traspaso real index.html→ar.html, donde una sala corrupta
+ * sí debe avisar en vez de inventar.
  */
 import type { Sala, Punto } from '../../../../packages/engine/src/sala.ts';
 import type { MaterialMuro, MaterialPiso, MaterialTecho } from '../../../../packages/engine/src/reverberacion.ts';
@@ -19,12 +19,12 @@ import { FORMA_PARLANTE_POR_DEFECTO, FORMA_AMPLIFICADOR_POR_DEFECTO, FORMA_FUENT
 const SALA_POR_DEFECTO: Sala = { anchoM: 3.2, largoM: 3.2, altoM: 2.4 };
 const DIMENSION_MAX_M = 50;
 
-export interface EquipoPruebaSala3d<F> {
+export interface EquipoSala3d<F> {
   presente: boolean;
   forma: F;
 }
 
-export interface EstadoPruebaSala3d {
+export interface EstadoSala3d {
   sala: Sala;
   abiertaHacia: AbiertaHacia;
   tamanoAperturaM: number;
@@ -40,16 +40,17 @@ export interface EstadoPruebaSala3d {
   techo: MaterialTecho;
   apoyoParlantes: ApoyoParlantes;
   asiento: AsientoTipo;
-  parlanteIzq: EquipoPruebaSala3d<FormaParlante>;
-  parlanteDer: EquipoPruebaSala3d<FormaParlante>;
-  amplificador: EquipoPruebaSala3d<FormaAmplificador>;
-  streamer: EquipoPruebaSala3d<FormaFuente>;
-  dac: EquipoPruebaSala3d<FormaFuente>;
-  /** Posición arrastrada a mano (incremento de arrastre) — `undefined` =
-   * disposición automática, igual criterio que `ConfiguracionGuardada` en
-   * `datos/sistemasGuardados.ts` (mismo concepto, dos lugares porque esta
-   * página no comparte memoria con `main.ts`, ver ADR-011). Para
-   * `posicionRack`/`posicionMesa`, `undefined` cae al ancla por defecto de
+  parlanteIzq: EquipoSala3d<FormaParlante>;
+  parlanteDer: EquipoSala3d<FormaParlante>;
+  amplificador: EquipoSala3d<FormaAmplificador>;
+  streamer: EquipoSala3d<FormaFuente>;
+  dac: EquipoSala3d<FormaFuente>;
+  /** Posición arrastrada a mano — `undefined` = disposición automática,
+   * igual criterio que `ConfiguracionGuardada` en `datos/sistemasGuardados.ts`
+   * (mismo concepto, dos lugares porque esta página no comparte memoria con
+   * `main.ts`, ver ADR-011; `main.ts` traduce entre los dos al ir y volver —
+   * ver `irAMoverEn3d`/el listener de retorno). Para `posicionRack`/
+   * `posicionMesa`, `undefined` cae al ancla por defecto de
    * `geometriaSala3d.ts` (no hay "automático" acústico para mobiliario). */
   posicionParlanteIzq?: Punto;
   posicionParlanteDer?: Punto;
@@ -99,7 +100,7 @@ function puntoOpcional(p: URLSearchParams, claveX: string, claveY: string): Punt
   return Number.isFinite(nx) && Number.isFinite(ny) ? { x: nx, y: ny } : undefined;
 }
 
-export function decodificarEstadoPrueba(qs: string): EstadoPruebaSala3d {
+export function decodificarEstadoSala3d(qs: string): EstadoSala3d {
   const p = new URLSearchParams(qs);
   return {
     sala: {
@@ -141,14 +142,14 @@ function codificarPresencia(p: URLSearchParams, clave: string, estaPresente: boo
 }
 
 /**
- * El inverso de `decodificarEstadoPrueba` — round-trip completo (no sólo
+ * El inverso de `decodificarEstadoSala3d` — round-trip completo (no sólo
  * las posiciones) para que la URL siga siendo un estado completo y
- * compartible después de arrastrar algo (ver entradaPrueba.ts, onSoltar).
+ * compartible después de arrastrar algo (ver entrada.ts, onSoltar).
  * parlanteIzq/parlanteDer comparten una sola clave de presencia ('spk'),
  * igual que al decodificar: se escribe desde parlanteIzq, que por
  * construcción siempre coincide con parlanteDer.
  */
-export function codificarEstadoPrueba(e: EstadoPruebaSala3d): string {
+export function codificarEstadoSala3d(e: EstadoSala3d): string {
   const p = new URLSearchParams();
   p.set('W', e.sala.anchoM.toFixed(DECIMALES));
   p.set('L', e.sala.largoM.toFixed(DECIMALES));

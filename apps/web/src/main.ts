@@ -59,7 +59,11 @@ import { listaMensajesHtml, estadoCargandoMensajesHtml, estadoErrorMensajesHtml,
 import { construirEscala } from './vista/medidor.ts';
 import { construirPlanoSvg } from './vista/plano.ts';
 import type { MurosVista, Vista } from './vista/plano.ts';
-import { activarArrastre } from './vista/arrastre.ts';
+import { codificarEstadoSala3d } from './sala3d/estadoUrl.ts';
+import type { EstadoSala3d } from './sala3d/estadoUrl.ts';
+import { CLAVE_RETORNO_SALA3D, leerRetornoSala3d, recortarRetornoSala3d } from './sala3d/retorno.ts';
+import type { RetornoSala3d } from './sala3d/retorno.ts';
+import { formaDeParlante, formaDeAmplificador, formaDeFuente, FORMA_FUENTE_POR_DEFECTO } from '../../../packages/data/src/forma.ts';
 import { construirCurvasModalesSvg } from './vista/curvamodal.ts';
 import { construirGraficoModosSvg } from './vista/graficoModos.ts';
 import {
@@ -203,6 +207,15 @@ let disposicionManual: { parlanteIzq: Punto; parlanteDer: Punto } | null = null;
  * destrabar nunca mueva el asiento). Se resetea en cada "Analizar" nuevo. */
 let asientoManualGuardado: Punto | null = null;
 
+/** Posición del rack (amplificador + streamer + DAC como un solo grupo) y de
+ * la mesa, tal como quedaron en la vista 3D. Sin efecto acústico — ninguna
+ * regla del motor las lee (mobiliario, no física; ver ficha `sala3d`): viajan
+ * sólo para que el 3D vuelva a abrir con la sala como se dejó y para «Mis
+ * sistemas». `null` = ancla por defecto. Se resetean en cada "Analizar" nuevo,
+ * igual que `disposicionManual`. */
+let rackManual: Punto | null = null;
+let mesaManual: Punto | null = null;
+
 /** Geometría del último análisis pintado — sólo para poder re-dibujar el
  * plano isométrico cuando el usuario cambia de vista (isométrica/frontal/
  * lateral/superior) o arrastra un parlante, sin recalcular potencia ni
@@ -214,7 +227,8 @@ let ultimoPlano: { sala: Sala; disposicion: DisposicionSala; murosVista: MurosVi
 
 function repintarPlano(): void {
   if (!ultimoPlano) return;
-  const editable = estado.vistaPlano === 'superior';
+  // `editable = false` siempre: el arrastre de parlantes y asiento ya no vive
+  // en el plano sino en la vista 3D (`irAMoverEn3d`); el plano es sólo lectura.
   pintarPlano(
     construirPlanoSvg(
       ultimoPlano.sala,
@@ -222,7 +236,7 @@ function repintarPlano(): void {
       ultimoPlano.murosVista,
       estado.vistaPlano,
       idiomaActual,
-      editable,
+      false,
       ultimoPlano.referenciaSimetricaM
     )
   );
@@ -743,9 +757,8 @@ function iniciarBuscadorEquipos(): void {
         void ejecutarBusqueda(p, true);
       }
     });
-    // Delegado (el contenido de p.panel se reemplaza en cada búsqueda) —
-    // mismo patrón que #plan-hint/RECALCULAR: un listener puesto directo
-    // en un botón se perdería en el primer repintado.
+    // Delegado (el contenido de p.panel se reemplaza en cada búsqueda): un
+    // listener puesto directo en un botón se perdería en el primer repintado.
     p.panel.addEventListener('click', (ev) => {
       const target = ev.target as HTMLElement;
       if (target.closest('.buscar-ninguno-web')) {
@@ -857,17 +870,12 @@ function setGenero(genero: Genero): void {
 /** A diferencia de los demás `set*`, esto vive en la pantalla de resultado
  * (no en configurar): sólo cambia el ángulo de cámara del plano ya
  * calculado, así que repinta directo en vez de esperar un nuevo
- * "Analizar". El hint de arrastre y los agarres editables (vía
- * `repintarPlano`) sólo aparecen en la vista Superior. */
+ * "Analizar". */
 function setVistaPlano(vista: Vista): void {
   estado.vistaPlano = vista;
   document.querySelectorAll<HTMLButtonElement>('.segs button[data-vista]').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.vista === vista));
   });
-  const hint = document.getElementById('plan-hint');
-  if (hint) hint.classList.toggle('hidden', vista !== 'superior');
-  const hintAsiento = document.getElementById('plan-hint-asiento');
-  if (hintAsiento) hintAsiento.classList.toggle('hidden', !(estado.candadoAbierto && vista === 'superior'));
   repintarPlano();
 }
 
@@ -1174,66 +1182,36 @@ function pintarSnapshot(a: UltimoAnalisis, snap: SnapshotAnalisis): void {
   );
 }
 
-/** Vista previa liviana durante el arrastre: sólo redibuja el plano y el
- * párrafo de ubicación con la disposición nueva — no toca potencia,
- * veredicto ni "En resumen" (eso sólo pasa al confirmar con "Recalcular").
- * `referenciaSimetricaM` se deriva en vivo de `estado.candadoAbierto`, no
- * del snapshot congelado — así el marcador punteado aparece/desaparece de
- * inmediato al tocar el candado, incluso a mitad de un arrastre. */
-function previsualizarDisposicion(disposicion: DisposicionSala): void {
-  if (!ultimoAnalisis || !ultimoPlano) return;
-  const referenciaSimetricaM = estado.candadoAbierto
-    ? calcularDisposicionManual(ultimoAnalisis.sala, disposicion.parlanteIzq, disposicion.parlanteDer).puntoDulce
-    : null;
-  ultimoPlano = { ...ultimoPlano, disposicion, referenciaSimetricaM };
-  repintarPlano();
-  const ubicacionEl = document.getElementById('plan-ubicacion');
-  if (ubicacionEl) ubicacionEl.innerHTML = modeloUbicacionParlantes(ultimoAnalisis.sala, disposicion, idiomaActual);
-}
-
-/** Posición de partida para un gesto de arrastre: la última posición
- * "en curso" si ya se movió algo desde el último "Analizar"/cambio de
- * pestaña, o si no, la de la pestaña actualmente activa. */
+/** Posición de partida de los parlantes: la última posición "en curso" si ya
+ * se movió algo desde el último "Analizar"/cambio de pestaña (en la vista 3D
+ * o con el candado), o si no, la de la pestaña actualmente activa. */
 function posicionBaseParaArrastre(): { parlanteIzq: Punto; parlanteDer: Punto } | null {
   if (disposicionManual) return disposicionManual;
   const snap = pestanaActiva === 'original' ? analisisOriginal : analisisModificado;
   return snap ? { parlanteIzq: snap.disposicion.parlanteIzq, parlanteDer: snap.disposicion.parlanteDer } : null;
 }
 
-/** Posición de partida para un arrastre del ASIENTO — la última posición
- * manual guardada (sobrevive a que el candado se haya cerrado y reabierto,
- * ver `asientoManualGuardado`), o si nunca se movió, la posición derivada
+/** Posición de partida del ASIENTO — la última posición manual guardada
+ * (sobrevive a que el candado se haya cerrado y reabierto, ver
+ * `asientoManualGuardado`), o si nunca se movió, la posición derivada
  * actual de los parlantes dados (mediatriz) — nunca la del análisis viejo. */
 function posicionBaseAsiento(parlantes: { parlanteIzq: Punto; parlanteDer: Punto }): Punto {
   if (asientoManualGuardado) return asientoManualGuardado;
   return calcularDisposicionManual(ultimoAnalisis!.sala, parlantes.parlanteIzq, parlantes.parlanteDer).puntoDulce;
 }
 
-function onMoverParlante(lado: 'izq' | 'der' | 'asiento', puntoM: Punto): void {
-  if (!ultimoAnalisis) return;
-  const base = posicionBaseParaArrastre();
-  if (!base) return;
-
-  if (lado === 'asiento') {
-    if (!estado.candadoAbierto) return; // el agarre del asiento sólo existe en el DOM con el candado abierto — por las dudas
-    asientoManualGuardado = puntoM;
-    previsualizarDisposicion(calcularDisposicionAsientoManual(ultimoAnalisis.sala, base.parlanteIzq, base.parlanteDer, puntoM));
-    return;
-  }
-
-  disposicionManual = lado === 'izq' ? { parlanteIzq: puntoM, parlanteDer: base.parlanteDer } : { parlanteIzq: base.parlanteIzq, parlanteDer: puntoM };
-  const disposicion = estado.candadoAbierto
-    ? calcularDisposicionAsientoManual(ultimoAnalisis.sala, disposicionManual.parlanteIzq, disposicionManual.parlanteDer, posicionBaseAsiento(disposicionManual))
-    : calcularDisposicionManual(ultimoAnalisis.sala, disposicionManual.parlanteIzq, disposicionManual.parlanteDer);
-  previsualizarDisposicion(disposicion);
-}
-
 /** Abre/cierra el candado del punto de escucha — no mueve el asiento al
  * abrir ("arranca exactamente donde estaba"): la primera vez que se abre
- * en esta sesión de arrastre, `asientoManualGuardado` se fija a la
- * posición derivada ACTUAL (mediatriz de los parlantes tal como están
- * ahora, no la del análisis original) antes de recalcular con ella. Cerrar
- * NO borra `asientoManualGuardado` — reabrir lo restituye tal cual. */
+ * en esta sesión, `asientoManualGuardado` se fija a la posición derivada
+ * ACTUAL (mediatriz de los parlantes tal como están ahora, no la del
+ * análisis original) antes de recalcular con ella. Cerrar NO borra
+ * `asientoManualGuardado` — reabrir lo restituye tal cual.
+ *
+ * Confirma de inmediato (`recalcular`): antes alternar el candado sólo
+ * mostraba una vista previa y quedaba a la espera del botón RECALCULAR, que
+ * ya no existe — la vista 3D recalcula sola al volver, y esto hace lo mismo.
+ * Sin esto, el plano mostraría un candado que las cifras de abajo no
+ * reflejan. */
 function setCandado(abierto: boolean): void {
   if (!ultimoAnalisis) return;
   const base = posicionBaseParaArrastre();
@@ -1242,10 +1220,12 @@ function setCandado(abierto: boolean): void {
   if (abierto && asientoManualGuardado === null) {
     asientoManualGuardado = calcularDisposicionManual(ultimoAnalisis.sala, base.parlanteIzq, base.parlanteDer).puntoDulce;
   }
-  const disposicion = abierto
-    ? calcularDisposicionAsientoManual(ultimoAnalisis.sala, base.parlanteIzq, base.parlanteDer, asientoManualGuardado!)
-    : calcularDisposicionManual(ultimoAnalisis.sala, base.parlanteIzq, base.parlanteDer);
-  previsualizarDisposicion(disposicion);
+  const asientoAntes = asientoManualGuardado;
+  recalcular();
+  // `activarPestana` (dentro de `recalcular`) reinicia `asientoManualGuardado`
+  // desde el snapshot: con el candado cerrado lo deja en `null`, y eso
+  // destruiría el trabajo de arrastre que cerrar el candado promete conservar.
+  if (!abierto) asientoManualGuardado = asientoAntes;
   actualizarUiCandado(abierto);
 }
 
@@ -1258,10 +1238,7 @@ function setCandado(abierto: boolean): void {
 const CANDADO_SHACKLE_CERRADO = 'M7 11V7a5 5 0 0 1 10 0v4';
 const CANDADO_SHACKLE_ABIERTO = 'M7 11V7a5 5 0 0 1 9.9-1';
 
-/** Refleja el estado del candado en el botón (ícono + texto + aria-pressed)
- * y en la visibilidad del hint de arrastre del asiento — separado de
- * `#plan-hint` (arrastre de parlantes), que ya se muestra/oculta según la
- * vista activa; éste depende ADEMÁS de que el candado esté abierto. */
+/** Refleja el estado del candado en el botón (ícono + texto + aria-pressed). */
 function actualizarUiCandado(abierto: boolean): void {
   const t = textosDe(idiomaActual).resultado.plano;
   const btn = document.getElementById('btn-candado');
@@ -1270,8 +1247,6 @@ function actualizarUiCandado(abierto: boolean): void {
   if (btn) btn.setAttribute('aria-pressed', String(abierto));
   if (texto) texto.textContent = abierto ? t.candadoAbierto : t.candadoCerrado;
   if (shackle) shackle.setAttribute('d', abierto ? CANDADO_SHACKLE_ABIERTO : CANDADO_SHACKLE_CERRADO);
-  const hintAsiento = document.getElementById('plan-hint-asiento');
-  if (hintAsiento) hintAsiento.classList.toggle('hidden', !(abierto && estado.vistaPlano === 'superior'));
 }
 
 /** Si "Análisis original" (candado siempre cerrado) y "Modificado" difieren
@@ -1474,6 +1449,8 @@ function renderizarResultado(): void {
   // ver setCandado).
   estado.candadoAbierto = false;
   asientoManualGuardado = null;
+  rackManual = null;
+  mesaManual = null;
   analisisOriginal = construirSnapshot(ultimoAnalisis, calcularDisposicion(sala), false);
   analisisModificado = null;
   disposicionManual = null;
@@ -1617,7 +1594,7 @@ function confirmarGuardarSistema(nombre: string): void {
     mostrarError(cfg && !cfg.ok ? cfg.codigo : 'sin-equipos');
     return;
   }
-  const r = guardarSistema(almacenLocal(), sistemasGuardados, nombre, cfg.config, Date.now());
+  const r = guardarSistema(almacenLocal(), sistemasGuardados, nombre, configConPosiciones(cfg.config), Date.now());
   if (!r.ok) {
     mostrarError(r.codigo);
     return;
@@ -1625,6 +1602,43 @@ function confirmarGuardarSistema(nombre: string): void {
   sistemasGuardados = r.sistemas;
   repintarSistemas();
   abrirPopup(t.guardadoTitulo, cuerpoGuardadoHtml(r.sistemas[0]!.nombre, idiomaActual));
+}
+
+/** La configuración a guardar: la del análisis (`configAnalizada`, calculada
+ * al pulsar "Analizar", antes de cualquier movimiento) más la disposición que
+ * se está viendo ahora. Se guarda lo que muestra la pestaña activa: con
+ * «Modificado» activa, las posiciones de sus parlantes (y del asiento, si el
+ * candado está abierto); con «Análisis original», ninguna — es la disposición
+ * automática y se recalcula sola al abrir. Rack y mesa son de la sala, no de
+ * una pestaña: se guardan si se movieron. `candadoAbierto` se pisa con el
+ * valor del snapshot mostrado — el de `configAnalizada` quedó del instante en
+ * que se analizó. */
+function configConPosiciones(base: ConfiguracionGuardada): ConfiguracionGuardada {
+  const snap = pestanaActiva === 'modificado' ? analisisModificado : null;
+  return {
+    ...base,
+    candadoAbierto: snap?.candadoAbierto ?? false,
+    posicionParlanteIzq: snap?.disposicion.parlanteIzq,
+    posicionParlanteDer: snap?.disposicion.parlanteDer,
+    posicionAsiento: snap?.candadoAbierto ? snap.disposicion.puntoDulce : undefined,
+    posicionRack: rackManual ?? undefined,
+    posicionMesa: mesaManual ?? undefined,
+  };
+}
+
+/** Restaura las posiciones de un sistema guardado después de analizarlo —
+ * mismo camino que volver de la vista 3D (`aplicarPosicionesSala3d`), con el
+ * mismo recorte contra la sala (aquí las posiciones ya vienen validadas como
+ * números finitos por `leerSistemas`, pero no necesariamente dentro de la
+ * sala). Un sistema sin posiciones guardadas (todos los anteriores a esta
+ * función, o guardados sobre «Análisis original») no cambia nada. */
+function restaurarPosicionesGuardadas(c: ConfiguracionGuardada): void {
+  if (!ultimoAnalisis) return;
+  const r = recortarRetornoSala3d(
+    { parlanteIzq: c.posicionParlanteIzq, parlanteDer: c.posicionParlanteDer, asiento: c.posicionAsiento, rack: c.posicionRack, mesa: c.posicionMesa },
+    ultimoAnalisis.sala
+  );
+  if (r) aplicarPosicionesSala3d(r);
 }
 
 /** Vuelve a poner en los controles de Configurar lo que se guardó, pasando por
@@ -1662,6 +1676,7 @@ function abrirSistema(id: string): void {
   if (!s) return;
   aplicarConfiguracion(s.config);
   analizar();
+  restaurarPosicionesGuardadas(s.config);
 }
 
 function pedirEliminarSistema(id: string): void {
@@ -1776,6 +1791,122 @@ function irAVerEnAr(): void {
     return;
   }
   location.href = rutaAr;
+}
+
+/**
+ * "Mover en 3D" navega a sala3d.html (página separada, servida por red): el
+ * arrastre de parlantes, asiento, rack y mesa vive ahí, no en el plano. Por
+ * qué una página aparte y no una sección de ésta: `three` no puede ser
+ * alcanzable desde este archivo — `vite-plugin-singlefile` lo inlinearía en
+ * `index.html` (ADR-011). Mismo traspaso que `irAVerEnAr`: la ida va por la
+ * URL (aquí no hay forma de compartir memoria entre dos documentos HTML); la
+ * vuelta, por `localStorage` + `history.back()` (`aplicarRetornoSala3d`).
+ *
+ * Lo que se manda es lo que el plano muestra AHORA (la disposición de la
+ * pestaña activa), no lo recalculado: los parlantes siempre, el asiento sólo
+ * con el candado abierto (cerrado, la página 3D lo deriva sola de los
+ * parlantes — `calcularDisposicionManual` reproduce la disposición
+ * automática exacta), y rack y mesa si ya se habían movido. Los materiales
+ * de los muros, piso y techo son los del análisis mostrado; el resto de los
+ * campos de la sala en 3D (apertura, elementos de muro, apoyo, asiento) los
+ * lee de `estado`, donde hoy sólo valen sus valores por defecto.
+ */
+function irAMoverEn3d(): void {
+  if (!ultimoAnalisis || !ultimoPlano) return;
+  if (location.protocol === 'file:') {
+    const t = textosDe(idiomaActual).sala3d;
+    abrirPopup(t.noSoportadoTitulo, t.noSoportadoCuerpo);
+    return;
+  }
+  const a = ultimoAnalisis;
+  const d = ultimoPlano.disposicion;
+  const formaParlante = formaDeParlante(a.spk);
+  const estado3d: EstadoSala3d = {
+    sala: ultimoPlano.sala,
+    abiertaHacia: estado.abiertaHacia,
+    tamanoAperturaM: estado.tamanoAperturaM,
+    muroFrontal: a.materiales.muroFrontal,
+    muroPosterior: a.materiales.muroPosterior,
+    muroIzquierdo: a.materiales.muroIzquierdo,
+    muroDerecho: a.materiales.muroDerecho,
+    elementoMuroFrontal: estado.elementoMuroFrontal,
+    elementoMuroPosterior: estado.elementoMuroPosterior,
+    elementoMuroIzquierdo: estado.elementoMuroIzquierdo,
+    elementoMuroDerecho: estado.elementoMuroDerecho,
+    piso: a.materiales.piso,
+    techo: a.materiales.techo,
+    apoyoParlantes: estado.apoyoParlantes,
+    asiento: estado.asiento,
+    parlanteIzq: { presente: true, forma: formaParlante },
+    parlanteDer: { presente: true, forma: formaParlante },
+    amplificador: { presente: true, forma: formaDeAmplificador(a.amp) },
+    streamer: { presente: a.streamer !== null, forma: a.streamer ? formaDeFuente(a.streamer) : FORMA_FUENTE_POR_DEFECTO },
+    dac: { presente: a.dac !== null, forma: a.dac ? formaDeFuente(a.dac) : FORMA_FUENTE_POR_DEFECTO },
+    posicionParlanteIzq: d.parlanteIzq,
+    posicionParlanteDer: d.parlanteDer,
+    posicionAsiento: estado.candadoAbierto ? d.puntoDulce : undefined,
+    posicionRack: rackManual ?? undefined,
+    posicionMesa: mesaManual ?? undefined,
+  };
+  try {
+    // Un retorno viejo (de un viaje abandonado) no puede colarse como si
+    // fuera de éste: se empieza siempre sin clave.
+    localStorage.removeItem(CLAVE_RETORNO_SALA3D);
+  } catch {
+    // sin localStorage tampoco habrá retorno: la página 3D igual abre.
+  }
+  location.href = 'sala3d.html?' + codificarEstadoSala3d(estado3d);
+}
+
+/** Aplica al análisis en memoria lo que se movió en la vista 3D (o lo que
+ * trae un sistema guardado): fija los overrides y recalcula, como si se
+ * hubiera pulsado el viejo botón RECALCULAR. Rack y mesa no tienen efecto
+ * acústico — sólo se recuerdan; si es lo único que se movió, no hay nada que
+ * recalcular (no aparece una pestaña «Modificado» idéntica a la original).
+ * Arrastrar el ASIENTO abre el candado; si no se arrastró, el candado queda
+ * como estaba (con el candado cerrado, el asiento sigue a los parlantes y se
+ * recalcula derivado, igual que en la vista 3D). `r` ya viene recortado. */
+function aplicarPosicionesSala3d(r: RetornoSala3d): void {
+  if (!ultimoAnalisis) return;
+  if (r.rack) rackManual = r.rack;
+  if (r.mesa) mesaManual = r.mesa;
+  if (!r.parlanteIzq && !r.parlanteDer && !r.asiento) return;
+  const base = posicionBaseParaArrastre();
+  if (!base) return;
+  disposicionManual = {
+    parlanteIzq: r.parlanteIzq ?? base.parlanteIzq,
+    parlanteDer: r.parlanteDer ?? base.parlanteDer,
+  };
+  if (r.asiento) {
+    asientoManualGuardado = r.asiento;
+    estado.candadoAbierto = true;
+  }
+  recalcular();
+}
+
+/**
+ * Vuelta de `sala3d.html` (listener de `pageshow`, ver wireEventos): lee la
+ * clave de `localStorage` que dejó «Listo», la BORRA en el mismo gesto (de un
+ * solo uso) y, si hay un análisis en memoria, aplica lo que se movió.
+ *
+ * Sin análisis en memoria (carga en frío, o el navegador no restauró esta
+ * página y la recargó) no hay a qué aplicarlo: se descarta, pero igual se
+ * borra — una clave que sobrevive a su viaje se aplicaría después a otro
+ * análisis. Es la misma limitación que ya tiene `ar.html` (ADR-006: el
+ * estado del análisis vive en memoria, no en la URL): la vuelta sólo
+ * conserva el análisis si el navegador restaura la página desde su caché.
+ */
+function aplicarRetornoSala3d(): void {
+  let texto: string | null = null;
+  try {
+    texto = localStorage.getItem(CLAVE_RETORNO_SALA3D);
+    if (texto !== null) localStorage.removeItem(CLAVE_RETORNO_SALA3D);
+  } catch {
+    return; // sin localStorage no hay retorno posible
+  }
+  if (!ultimoAnalisis) return;
+  const r = leerRetornoSala3d(texto, ultimoAnalisis.sala);
+  if (r) aplicarPosicionesSala3d(r);
 }
 
 /** Destino del enlace `mailto:` de respaldo cuando el sitio corre por
@@ -2291,25 +2422,13 @@ function wireEventos(): void {
   });
   document.getElementById('btn-candado')?.addEventListener('click', () => setCandado(!estado.candadoAbierto));
   document.getElementById('btn-ver-ar')?.addEventListener('click', irAVerEnAr);
-  // Delegado sobre #plan-hint, no directo sobre #btn-recalcular: ese botón
-  // vive dentro de resultado.plano.hintArrastreHtml, que aplicarCromoEstatico()
-  // reescribe entero (innerHTML) en cada cambio de idioma — un listener
-  // puesto directo sobre el nodo original se perdería ahí. #plan-hint en
-  // sí nunca se recrea, sólo su contenido, así que el listener sobrevive
-  // (mismo patrón que activarArrastre usa sobre #plan por la misma razón).
-  document.getElementById('plan-hint')?.addEventListener('click', (ev) => {
-    if ((ev.target as Element | null)?.closest('#btn-recalcular')) recalcular();
-  });
-
-  const plan = document.getElementById('plan');
-  if (plan) {
-    activarArrastre(
-      plan,
-      () => ultimoAnalisis!.sala,
-      () => ultimoAnalisis !== null && estado.vistaPlano === 'superior',
-      { onMover: onMoverParlante, onSoltar: () => {} }
-    );
-  }
+  document.getElementById('btn-mover-3d')?.addEventListener('click', irAMoverEn3d);
+  // `pageshow` y no `DOMContentLoaded`: es el único evento que también
+  // dispara cuando el navegador RESTAURA esta página desde su caché de
+  // adelante/atrás (bfcache) al volver de `sala3d.html` con `history.back()`
+  // — ahí no se vuelve a ejecutar ningún script, y la memoria del análisis
+  // (`ultimoAnalisis`, las pestañas) sigue intacta, igual que con `ar.html`.
+  window.addEventListener('pageshow', aplicarRetornoSala3d);
 
   document.getElementById('btn-an')?.addEventListener('click', analizar);
 
