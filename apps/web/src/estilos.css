@@ -262,17 +262,6 @@ body{background:var(--bg); color:var(--text); font-family:var(--sans); font-size
 /* Ícono lineal por bloque — mismo trazo (stroke:currentColor, sin
    relleno) que ya usa el candado del plano; una forma simple por
    categoría, sin pretender ser el logo del equipo elegido. */
-/* Selector de modo de búsqueda (Catálogo / Búsqueda web) — reemplaza el
-   badge decorativo "REF: CATÁLOGO #0N" (era sólo el número de orden del
-   bloque, sin función real). Ahora declara ANTES de elegir el equipo de
-   dónde va a salir el dato: catálogo curado (2 `<select>`) o búsqueda
-   web (marca+modelo tipeados). Mismo tipo y tamaño visual que los badges
-   "requerido"/"opcional" (`.req`/`.req-obligatorio` más arriba) — dos
-   píldoras chicas, no el componente `.segs` de botones grandes. */
-.modo-busqueda{flex:0 0 auto; align-self:flex-start; margin-left:auto; display:flex; gap:6px}
-.modo-busqueda-btn{font:inherit; letter-spacing:.1em; font-size:10px; text-transform:uppercase; color:var(--dim); background:var(--panel2); border:1px solid var(--line3); border-radius:20px; padding:3px 9px; cursor:pointer; transition:border-color .2s cubic-bezier(.22,.61,.36,1), color .2s cubic-bezier(.22,.61,.36,1)}
-.modo-busqueda-btn:hover{color:var(--text); border-color:var(--line2)}
-.modo-busqueda-btn[aria-pressed="true"]{color:var(--dorado); border-color:color-mix(in srgb, var(--dorado) 40%, var(--line3))}
 .sel{position:relative}
 .sel::after{content:''; position:absolute; right:16px; top:50%; width:7px; height:7px; border-right:1px solid var(--dim); border-bottom:1px solid var(--dim); transform:translateY(-70%) rotate(45deg); pointer-events:none}
 .sel select{width:100%; appearance:none; -webkit-appearance:none; font:inherit; font-size:15.5px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:3px; padding:14px 40px 14px 16px; cursor:pointer; transition:border-color .2s cubic-bezier(.22,.61,.36,1);
@@ -292,45 +281,21 @@ body{background:var(--bg); color:var(--text); font-family:var(--sans); font-size
 .sel-compact select{width:100%; min-width:0; font-size:14px; padding:9px 32px 9px 14px}
 .sel-compact::after{right:12px}
 
-/* marca → modelo: dos <select> en cascada por categoría (parlante/ampli/
-   streamer/dac) — la marca es angosta (nombres cortos), el modelo ocupa
-   el resto (nombres de producto más largos). El de modelo arranca
-   deshabilitado hasta elegir marca (ver vaciarModelos en selectores.ts). */
-.marca-modelo{display:flex; gap:10px}
-.marca-modelo .sel-marca{flex:0 0 36%; min-width:0}
-.marca-modelo .sel-modelo{flex:1 1 auto; min-width:0}
-.marca-modelo select{font-size:14px; padding:12px 32px 12px 14px}
-.marca-modelo .sel::after{right:13px}
 .sel select:disabled{cursor:not-allowed; opacity:.5}
-@media (max-width:480px){
-  .marca-modelo{flex-direction:column}
-  .marca-modelo .sel-marca{flex:1 1 auto}
-}
 
-/* Buscador de equipos (marca + modelo tipeados + botón Buscar) —
-   reemplaza los 2 <select> en cascada de arriba dentro de `.marca-modelo`
-   (mismo contenedor flex, ahora con 3 hijos). Radio y hover calcados de
-   `.sel select` de ESTE sistema visual (3px, hover a --line2, no dorado)
-   — no los valores del rediseño premium descartado, para que el control
-   nuevo no desentone con el resto de la página. Clases nuevas, ninguna
-   regla de arriba se modificó. */
+/* Buscador de equipos: un solo campo de texto por categoría (marca y
+   modelo juntos — ver `separarMarcaModelo`, `apps/web/src/datos/
+   buscadorLocal.ts`). Radio y hover calcados de `.sel select` de ESTE
+   sistema visual (3px, hover a --line2, no dorado) — no los valores del
+   rediseño premium descartado, para que el control no desentone con el
+   resto de la página. */
 .campo-texto{position:relative; min-width:0}
 .campo-texto input{width:100%; font:inherit; font-size:14px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:3px; padding:12px 14px; transition:border-color .2s cubic-bezier(.22,.61,.36,1)}
 .campo-texto input::placeholder{color:var(--faint)}
 .campo-texto input:hover{border-color:var(--line2)}
 .campo-texto input:focus-visible{outline:none; border-color:var(--line2)}
-.marca-modelo .campo-marca{flex:0 0 36%}
-.marca-modelo .campo-modelo{flex:1 1 auto}
-.buscar-btn{flex:0 0 auto; width:46px; display:flex; align-items:center; justify-content:center; background:var(--panel2); border:1px solid var(--line3); border-radius:8px; color:var(--dorado); cursor:pointer; transition:border-color .2s cubic-bezier(.22,.61,.36,1)}
-.buscar-btn:hover{border-color:var(--line2)}
-.buscar-btn:disabled{cursor:not-allowed; opacity:.5}
-.buscar-btn svg{width:18px; height:18px}
-@media (max-width:480px){
-  .marca-modelo .campo-marca, .marca-modelo .campo-modelo{flex:1 1 auto}
-  .buscar-btn{width:100%}
-}
 
-/* Panel de resultados/estado/ficha manual — vive debajo de `.marca-modelo`,
+/* Panel de resultados/estado/ficha manual — vive debajo de `.campo-texto`,
    arriba de la tarjeta `.info` del equipo elegido; oculto (`.hidden`) hasta
    la primera búsqueda. Mismo radio/fondo que `.info`/`.picker` de este
    sistema visual (4px, --panel), no el 14px del rediseño descartado. */
@@ -1118,7 +1083,7 @@ html:has(#ar-canvas), html:has(#ar-canvas) body{height:100%; overflow:hidden}
 .pc-franja span{font-family:var(--mono); font-size:9.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--pc-faint)}
 .pc-subtitulo{margin:30px 0 14px; font-family:var(--mono); font-size:10px; letter-spacing:.09em; text-transform:uppercase; color:var(--pc-dim)}
 #s-config .cfg-segbloque-fila{margin-top:0}
-#s-config .segs, #s-config .segs button, #s-config .sel, #s-config .campo-texto input, #s-config .info, #s-config .modo-busqueda-btn, #s-config .pillsoon{border-radius:0; box-shadow:none}
+#s-config .segs, #s-config .segs button, #s-config .sel, #s-config .campo-texto input, #s-config .info, #s-config .pillsoon{border-radius:0; box-shadow:none}
 
 /* Paso 3 · revisión y resumen lateral */
 .pc-revision dl, .pc-cadena dl{display:grid; grid-template-columns:auto 1fr; margin:0}
@@ -1141,8 +1106,6 @@ dialog.equipo-dialogo{max-width:640px; width:calc(100% - 32px); padding:26px; ba
 .equipo-dialogo-cab h3{margin:0; font-weight:300; font-size:28px; line-height:1.1; letter-spacing:-.045em; color:#efede7}
 .equipo-dialogo .info-popup-cerrar{flex:0 0 auto; width:34px; height:34px; background:transparent; border:1px solid rgba(239,237,231,.22); border-radius:0; color:#efede7; font-size:20px; line-height:1; cursor:pointer}
 .equipo-dialogo .info-popup-cerrar:hover{border-color:#efede7}
-.equipo-dialogo .modo-busqueda{margin:0 0 14px}
-
 @media (max-width:1024px){
   .pc-cfg-cuerpo{grid-template-columns:1fr}
   .pc-cadena{display:none}
@@ -1357,9 +1320,6 @@ dialog.equipo-dialogo{max-width:640px; width:calc(100% - 32px); padding:26px; ba
 
 /* Configurar: selección activa sin dorado */
 #s-config .cfg-segbloque .cfg-seg3 button[aria-pressed=true]{background:rgba(239,237,231,.1); color:var(--paper); font-weight:500; box-shadow:none}
-.equipo-dialogo .modo-busqueda-btn[aria-pressed="true"]{color:var(--paper); border-color:var(--paper)}
-.equipo-dialogo .buscar-btn{color:var(--paper); border-radius:0}
-.equipo-dialogo .modo-busqueda-btn{border-radius:0}
 
 /* Portada: tarjeta de The Match Recomendado y aviso de novedades */
 .pc-match .veredicto-card, .pc-match .veredicto-card.veredicto-ok, .pc-match .veredicto-card.veredicto-warn, .pc-match .veredicto-card.veredicto-alert{background:transparent; border:1px solid var(--pc-line); box-shadow:none; border-radius:0}

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
 import {
   CLAVE_ALMACEN,
+  VERSION_ALMACEN,
   MAX_SISTEMAS,
   LARGO_MAX_NOMBRE,
   sanearNombre,
@@ -15,7 +16,7 @@ import {
   guardarSistema,
   eliminarSistema,
 } from './sistemasGuardados.ts';
-import type { AlmacenLike, EstadoGuardable } from './sistemasGuardados.ts';
+import type { AlmacenLike, EstadoGuardable, PosicionGuardada } from './sistemasGuardados.ts';
 
 class Almacen implements AlmacenLike {
   datos = new Map<string, string>();
@@ -45,6 +46,15 @@ const ESTADO: EstadoGuardable = {
   muroDerecho: 'yesoCarton',
   piso: 'alfombra',
   techo: 'yesoCarton',
+  abiertaHacia: 'cerrada',
+  tamanoAperturaM: 3.5,
+  elementoMuroFrontal: 'liso',
+  elementoMuroPosterior: 'liso',
+  elementoMuroIzquierdo: 'liso',
+  elementoMuroDerecho: 'liso',
+  apoyoParlantes: 'atril',
+  asiento: 'sillon',
+  candadoAbierto: false,
 };
 
 function configValida() {
@@ -98,6 +108,31 @@ test('validarConfiguracion: rechaza cada campo inválido, sin "repararlo" con un
   assert.equal(validarConfiguracion('texto'), null);
 });
 
+test('validarConfiguracion: rechaza los campos nuevos de la sala en 3D cuando son inválidos', () => {
+  const malos: Record<string, unknown>[] = [
+    { abiertaHacia: 'arriba' },
+    { tamanoAperturaM: 'mucho' },
+    { elementoMuroFrontal: 'chimenea' },
+    { apoyoParlantes: 'piso' },
+    { asiento: 'taburete' },
+    { candadoAbierto: 'si' }, // string, no boolean
+  ];
+  for (const parche of malos) assert.equal(validarConfiguracion({ ...ESTADO, ...parche }), null, JSON.stringify(parche));
+});
+
+test('validarConfiguracion: posiciones manuales ausentes (disposición automática) o válidas se aceptan; mal formadas rechazan toda la configuración', () => {
+  assert.ok(validarConfiguracion({ ...ESTADO })?.posicionParlanteIzq === undefined);
+  const pos: PosicionGuardada = { x: 1.2, y: 0.8 };
+  const c = validarConfiguracion({ ...ESTADO, posicionParlanteIzq: pos, posicionAsiento: { x: 0, y: 2.5 } });
+  assert.deepEqual(c?.posicionParlanteIzq, pos);
+  assert.deepEqual(c?.posicionAsiento, { x: 0, y: 2.5 });
+  assert.equal(c?.posicionParlanteDer, undefined);
+
+  for (const mala of [{ x: 'a', y: 1 }, { x: 1 }, 'centro', 5, null]) {
+    assert.equal(validarConfiguracion({ ...ESTADO, posicionRack: mala }), null, JSON.stringify(mala));
+  }
+});
+
 test('guardar y volver a leer: ida y vuelta exacta, más reciente primero', () => {
   const alm = new Almacen();
   const config = configValida();
@@ -110,6 +145,61 @@ test('guardar y volver a leer: ida y vuelta exacta, más reciente primero', () =
   assert.equal(leidos[0]!.config.lvl, 'ref');
   assert.equal(leidos[1]!.nombre, 'Primero');
   assert.equal(leidos[1]!.guardadoEn, 1000);
+});
+
+test('guardar y volver a leer: las posiciones manuales (ida y vuelta) viajan; sin ellas, disposición automática', () => {
+  const alm = new Almacen();
+  const config = configValida();
+  const conPosiciones = { ...config, posicionParlanteIzq: { x: 0.5, y: 0.8 }, posicionAsiento: { x: 1.8, y: 3.1 }, candadoAbierto: true };
+  const r = guardarSistema(alm, [], 'Con arrastre', conPosiciones, 1, 'id-pos');
+  assert.ok(r.ok);
+  const [leido] = leerSistemas(alm);
+  assert.deepEqual(leido!.config.posicionParlanteIzq, { x: 0.5, y: 0.8 });
+  assert.deepEqual(leido!.config.posicionAsiento, { x: 1.8, y: 3.1 });
+  assert.equal(leido!.config.posicionParlanteDer, undefined);
+  assert.equal(leido!.config.candadoAbierto, true);
+});
+
+test('leerSistemas: un sistema de VERSION_ALMACEN 1 (antes de la sala en 3D) migra con SALA3D_POR_DEFECTO, candado cerrado y sin posiciones', () => {
+  const alm = new Almacen();
+  // Forma real de un registro v1: sólo los 14 campos que existían entonces
+  // — nunca tuvo abiertaHacia, elementoMuro*, apoyoParlantes, asiento,
+  // candadoAbierto ni posiciones, porque esos campos no existían todavía.
+  const configV1 = {
+    spk: ESTADO.spk,
+    amp: ESTADO.amp,
+    streamer: null,
+    dac: null,
+    W: ESTADO.W,
+    L: ESTADO.L,
+    H: ESTADO.H,
+    lvl: ESTADO.lvl,
+    genero: ESTADO.genero,
+    muroFrontal: ESTADO.muroFrontal,
+    muroPosterior: ESTADO.muroPosterior,
+    muroIzquierdo: ESTADO.muroIzquierdo,
+    muroDerecho: ESTADO.muroDerecho,
+    piso: ESTADO.piso,
+    techo: ESTADO.techo,
+  };
+  alm.datos.set(CLAVE_ALMACEN, JSON.stringify({ version: 1, sistemas: [{ id: 'viejo', nombre: 'De antes', guardadoEn: 500, config: configV1 }] }));
+  const [migrado] = leerSistemas(alm);
+  assert.ok(migrado, 'un sistema v1 válido debe seguir abriendo');
+  assert.equal(migrado!.config.spk, ESTADO.spk);
+  assert.equal(migrado!.config.abiertaHacia, 'cerrada');
+  assert.equal(migrado!.config.tamanoAperturaM, 3.5);
+  assert.equal(migrado!.config.elementoMuroFrontal, 'liso');
+  assert.equal(migrado!.config.apoyoParlantes, 'atril');
+  assert.equal(migrado!.config.asiento, 'sillon');
+  assert.equal(migrado!.config.candadoAbierto, false);
+  assert.equal(migrado!.config.posicionParlanteIzq, undefined);
+});
+
+test('leerSistemas: un registro v1 con un campo legado inválido se descarta igual que en v2 (la migración no afloja esas reglas)', () => {
+  const alm = new Almacen();
+  const configV1Malo = { spk: 'no-existe', amp: ESTADO.amp, streamer: null, dac: null, W: ESTADO.W, L: ESTADO.L, H: ESTADO.H, lvl: ESTADO.lvl, genero: ESTADO.genero, muroFrontal: ESTADO.muroFrontal, muroPosterior: ESTADO.muroPosterior, muroIzquierdo: ESTADO.muroIzquierdo, muroDerecho: ESTADO.muroDerecho, piso: ESTADO.piso, techo: ESTADO.techo };
+  alm.datos.set(CLAVE_ALMACEN, JSON.stringify({ version: 1, sistemas: [{ id: 'viejo-malo', nombre: 'X', guardadoEn: 1, config: configV1Malo }] }));
+  assert.deepEqual(leerSistemas(alm), []);
 });
 
 test('guardar: nombre vacío → nombre-vacio y no escribe nada', () => {
@@ -190,4 +280,12 @@ test('escribirSistemas devuelve false si el navegador rechaza la escritura', () 
   const alm = new Almacen();
   alm.fallaAlEscribir = true;
   assert.equal(escribirSistemas(alm, []), false);
+});
+
+test('escribirSistemas: graba la versión actual del esquema (no la v1 de antes de la sala en 3D)', () => {
+  const alm = new Almacen();
+  escribirSistemas(alm, []);
+  const crudo = JSON.parse(alm.getItem(CLAVE_ALMACEN)!) as { version: unknown };
+  assert.equal(crudo.version, VERSION_ALMACEN);
+  assert.equal(VERSION_ALMACEN, 2);
 });

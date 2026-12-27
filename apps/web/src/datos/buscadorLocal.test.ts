@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buscarLocal, marcasDe, equiposDeMarca } from './buscadorLocal.ts';
+import { buscarLocal, marcasDe, separarMarcaModelo } from './buscadorLocal.ts';
 import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
 
 test('marcasDe: marcas únicas, alfabéticas, sin duplicados — para el <select> del modo "Catálogo"', () => {
@@ -11,16 +11,34 @@ test('marcasDe: marcas únicas, alfabéticas, sin duplicados — para el <select
   assert.ok(marcas.includes('KEF'), JSON.stringify(marcas));
 });
 
-test('equiposDeMarca: sólo equipos de esa marca exacta, ordenados por nombre', () => {
-  const equipos = equiposDeMarca('spk', 'KEF');
-  assert.ok(equipos.length > 0);
-  assert.ok(equipos.every((e) => e.marca === 'KEF'));
-  const nombres = equipos.map((e) => e.nombre);
-  assert.deepEqual(nombres, [...nombres].sort((a, b) => a.localeCompare(b)));
+test('separarMarcaModelo: reconoce una marca real conocida al principio del texto', () => {
+  assert.deepEqual(separarMarcaModelo('KEF LS50 Meta', 'spk'), { marca: 'KEF', modelo: 'LS50 Meta' });
 });
 
-test('equiposDeMarca: marca inexistente devuelve vacío, nunca todo el catálogo', () => {
-  assert.deepEqual(equiposDeMarca('spk', 'MarcaQueNoExiste'), []);
+test('separarMarcaModelo: marca de dos palabras no queda cortada en la primera', () => {
+  assert.deepEqual(separarMarcaModelo('Cambridge Audio CXA81', 'amp'), { marca: 'Cambridge Audio', modelo: 'CXA81' });
+});
+
+test('separarMarcaModelo: sin marca conocida al principio, todo el texto queda como modelo', () => {
+  assert.deepEqual(separarMarcaModelo('Una marca que no existe X200', 'spk'), { marca: '', modelo: 'Una marca que no existe X200' });
+});
+
+test('separarMarcaModelo: nunca adivina una marca real como prefijo de otra palabra (sin espacio después)', () => {
+  const r = separarMarcaModelo('KEFir X200', 'spk'); // "KEF" es un prefijo literal de "KEFir", no debe matchear
+  assert.deepEqual(r, { marca: '', modelo: 'KEFir X200' });
+});
+
+test('separarMarcaModelo: ignora mayúsculas y acentos sólo para reconocer la marca, no para el valor que devuelve', () => {
+  const r = separarMarcaModelo('wharfedale Linton', 'spk');
+  assert.deepEqual(r, { marca: 'Wharfedale', modelo: 'Linton' }); // "Wharfedale" con la mayúscula real del catálogo
+});
+
+test('separarMarcaModelo: sólo la marca, sin modelo, devuelve modelo vacío', () => {
+  assert.deepEqual(separarMarcaModelo('KEF', 'spk'), { marca: 'KEF', modelo: '' });
+});
+
+test('separarMarcaModelo: texto vacío devuelve los dos campos vacíos', () => {
+  assert.deepEqual(separarMarcaModelo('', 'spk'), { marca: '', modelo: '' });
 });
 
 test('buscarLocal: "KEF" + "LS50" encuentra el KEF LS50 Meta real del catálogo', () => {

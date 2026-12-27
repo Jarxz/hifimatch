@@ -30,6 +30,15 @@ const SISTEMA: SistemaGuardado = {
     muroDerecho: 'yesoCarton',
     piso: 'alfombra',
     techo: 'yesoCarton',
+    abiertaHacia: 'cerrada',
+    tamanoAperturaM: 3.5,
+    elementoMuroFrontal: 'liso',
+    elementoMuroPosterior: 'liso',
+    elementoMuroIzquierdo: 'liso',
+    elementoMuroDerecho: 'liso',
+    apoyoParlantes: 'atril',
+    asiento: 'sillon',
+    candadoAbierto: false,
   },
 };
 

@@ -40,12 +40,21 @@ function comoTexto(v: unknown): string {
   return typeof v === 'string' ? v.trim().slice(0, LARGO_MAXIMO_CAMPO) : '';
 }
 
+/**
+ * `marca` puede llegar vacía: el campo único del buscador (`main.ts`,
+ * `separarMarcaModelo`) sólo separa una marca cuando reconoce un
+ * prefijo real del catálogo local — una marca real pero no catalogada
+ * (ej. un fabricante que el catálogo curado no tiene) llega entera
+ * dentro de `modelo`, nunca inventada. `modelo` vacío sigue sin tener
+ * nada que buscar (ni marca reconocida ni texto suelto), así que ahí sí
+ * se rechaza.
+ */
 function parsearEntrada(body: unknown): SolicitudBusqueda | null {
   const b = (body ?? {}) as Record<string, unknown>;
   const categoria = typeof b.categoria === 'string' && (CATEGORIAS_VALIDAS as string[]).includes(b.categoria) ? (b.categoria as CategoriaBusqueda) : null;
   const marca = comoTexto(b.marca);
   const modelo = comoTexto(b.modelo);
-  if (!categoria || marca === '' || modelo === '') return null;
+  if (!categoria || modelo === '') return null;
   return { categoria, marca, modelo };
 }
 

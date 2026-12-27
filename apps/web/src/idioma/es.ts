@@ -411,23 +411,11 @@ export const es = {
     // o ficha manual — ver apps/web/src/main.ts y packages/buscador).
     notaNoCurado:
       'Hallado por búsqueda automática o ingresado a mano — no forma parte del catálogo curado del sitio: nadie lo revisó, y los datos pueden tener errores.',
-    // Selector de modo (reemplaza el badge decorativo "REF: CATÁLOGO
-    // #0N" de la ronda anterior): declara de dónde va a salir el dato
-    // ANTES de buscar, en vez de resolverlo en silencio con un fallback
-    // automático a la web — mismo criterio de transparencia de siempre.
-    modoCatalogo: 'Catálogo',
-    modoWeb: 'Búsqueda web',
-    modoBusquedaAria: 'Modo de búsqueda',
-    // Modo "Catálogo": ya no se tipea — se elige marca y modelo de dos
-    // <select> poblados con el catálogo real (equiposDeMarca/marcasDe,
-    // datos/buscadorLocal.ts). El de modelo arranca deshabilitado con
-    // "Elige una marca primero" hasta que hay marca.
-    catalogoMarcaPlaceholder: 'Marca',
-    catalogoModeloPlaceholder: 'Modelo',
-    catalogoElegirMarcaPrimero: 'Elige una marca primero',
-    buscarMarcaPlaceholder: 'Marca',
-    buscarModeloPlaceholder: 'Modelo',
-    buscarBtnAria: 'Buscar',
+    // Un solo campo: marca y modelo juntos (ver separarMarcaModelo,
+    // datos/buscadorLocal.ts) — busca primero en el catálogo curado
+    // (Fuse.js, instantáneo) y, si no encuentra nada y el usuario deja
+    // de escribir, pasa sola a la búsqueda web.
+    buscarPlaceholder: 'Marca y modelo',
     buscarEstadoBuscandoWeb: 'Buscando en la web…',
     buscarEstadoOffline: 'Sin conexión (archivo local): la búsqueda automática no está disponible.',
     buscarEstadoRegionRestringida: 'La búsqueda automática no está disponible en tu región.',

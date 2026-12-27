@@ -34,24 +34,6 @@ function filaResultado(eq: EquipoCatalogo, categoria: CategoriaLocal, idioma: Id
   );
 }
 
-/** Opciones del `<select>` de marca del modo "Catálogo" — un placeholder
- * (value="") seguido de una `<option>` por marca real. Puro: `main.ts`
- * es quien decide cuándo regenerarlo (al arrancar y al cambiar de
- * idioma, para relocalizar sólo el placeholder — las marcas mismas no
- * se traducen, ver `tipos-catalogo.ts`). */
-export function opcionesMarcaHtml(marcas: readonly string[], placeholder: string): string {
-  return `<option value="">${escapeHtml(placeholder)}</option>` + marcas.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
-}
-
-/** Opciones del `<select>` de modelo del modo "Catálogo" — mismo patrón
- * que `opcionesMarcaHtml`, con `value` = id real del catálogo (lo que
- * `pick()` necesita) y texto visible = nombre del equipo. Una lista
- * vacía sigue siendo válida: es el estado "sin marca elegida todavía"
- * (`main.ts` le pasa el placeholder "Elige una marca primero" ahí). */
-export function opcionesModeloHtml(equipos: readonly EquipoCatalogo[], placeholder: string): string {
-  return `<option value="">${escapeHtml(placeholder)}</option>` + equipos.map((e) => `<option value="${escapeHtml(e.id)}">${escapeHtml(e.nombre)}</option>`).join('');
-}
-
 /** localeCompare para que "explorar todo" (sin marca/modelo tipeados)
  * se lea alfabéticamente por marca, mismo criterio que ya usa
  * `marcasUnicas` en selectores.ts. Un resultado de búsqueda con Fuse.js
@@ -84,15 +66,15 @@ export function modeloEstadoBusqueda(texto: string): string {
 }
 
 /**
- * Sólo en modo "Catálogo" (ver el selector nuevo en `.picker-head`,
- * `main.ts`): Fuse.js no encontró nada y, a diferencia del modo
- * "Búsqueda web", acá NUNCA se llama a la web en automático — el
- * usuario declaró explícitamente que quiere quedarse en el catálogo
- * curado. Reusa la misma clase `.buscar-ninguno-web` y el mismo texto
- * que ya usa `modeloListaResultados` cuando Fuse SÍ encuentra un
- * candidato pero no es el correcto, así el mismo listener delegado de
- * `main.ts` cubre los dos casos sin código nuevo — un solo click pasa a
- * "Búsqueda web" para esta consulta.
+ * Fuse.js no encontró nada en el catálogo curado para lo tipeado. A
+ * diferencia de un candidato local parecido pero equivocado (ver
+ * `modeloListaResultados`), acá no hay nada que mostrar todavía — este
+ * panel es lo que se ve mientras `main.ts` espera (temporizador corto,
+ * sin más tecleo) antes de disparar la búsqueda web sola. Reusa la
+ * misma clase `.buscar-ninguno-web` y el mismo texto que ya usa
+ * `modeloListaResultados` para ese botón, así el mismo listener
+ * delegado de `main.ts` cubre los dos casos sin código nuevo — un solo
+ * click salta la espera y busca en la web de inmediato.
  */
 export function modeloSinCoincidenciasLocales(idioma: Idioma): string {
   const t = textosDe(idioma).config;

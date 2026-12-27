@@ -51,10 +51,10 @@ import { LIMITES_DIMENSION_M, validarDimension } from './vista/dimensiones.ts';
 import type { DimensionSala } from './vista/dimensiones.ts';
 import type { DatosResumenConfig } from './vista/resumenConfig.ts';
 import { infoHtmlParlante, infoHtmlAmplificador, infoHtmlFuente } from './vista/selectores.ts';
-import { buscarLocal, marcasDe, equiposDeMarca } from './datos/buscadorLocal.ts';
+import { buscarLocal, separarMarcaModelo } from './datos/buscadorLocal.ts';
 import type { CategoriaLocal } from './datos/buscadorLocal.ts';
 import { registrarEquipo, buscarEnRegistro } from './datos/registroEquipos.ts';
-import { modeloListaResultados, modeloEstadoBusqueda, modeloPanelManual, modeloSinCoincidenciasLocales, opcionesMarcaHtml, opcionesModeloHtml } from './vista/resultadosBusqueda.ts';
+import { modeloListaResultados, modeloEstadoBusqueda, modeloPanelManual, modeloSinCoincidenciasLocales } from './vista/resultadosBusqueda.ts';
 import { listaMensajesHtml, estadoCargandoMensajesHtml, estadoErrorMensajesHtml, estadoFileProtocolMensajesHtml } from './vista/mensajes.ts';
 import { construirEscala } from './vista/medidor.ts';
 import { construirPlanoSvg } from './vista/plano.ts';
@@ -482,7 +482,7 @@ function infoHTML(kind: 'spk' | 'amp' | 'streamer' | 'dac', id: string): string 
  * cada uno evalúa su propio puente/recorrido contra el amplificador (ver
  * pintarGanancia), así que no hace falta exclusión mutua. Ya no depende
  * de un `<select id="sel-{kind}">` — los 2 `<select>` en cascada de esta
- * categoría se reemplazaron por el buscador marca+modelo (ver
+ * categoría se reemplazaron por el buscador de un solo campo (ver
  * `iniciarBuscadorEquipos()` más abajo); esta función sigue siendo el
  * único lugar que toca `estado[kind]` y repinta la tarjeta `.info`.
  */
@@ -502,11 +502,11 @@ function pick(kind: 'spk' | 'amp' | 'streamer' | 'dac', valor: string): void {
   refrescar();
 }
 
-// ── Buscador de equipos: marca + modelo → catálogo curado (Fuse.js) o
-// búsqueda web (packages/buscador) o ficha manual. Reemplaza los 2
-// <select> en cascada que existían antes — ver packages/buscador/src/
-// buscador.ts para el porqué de cada decisión de fondo (rangos físicos,
-// las 2 llamadas a Gemini, el geo-gate); acá sólo se orquesta la UI.
+// ── Buscador de equipos: un solo campo de texto → catálogo curado
+// (Fuse.js) o búsqueda web (packages/buscador) o ficha manual. Ver
+// packages/buscador/src/buscador.ts para el porqué de cada decisión de
+// fondo (rangos físicos, las 2 llamadas a Gemini, el geo-gate); acá
+// sólo se orquesta la UI.
 const CATEGORIA_BUSQUEDA: Record<CategoriaLocal, CategoriaBusqueda> = {
   spk: 'parlante',
   amp: 'amplificador',
@@ -516,109 +516,50 @@ const CATEGORIA_BUSQUEDA: Record<CategoriaLocal, CategoriaBusqueda> = {
 
 interface PanelBuscador {
   kind: CategoriaLocal;
-  inputMarca: HTMLInputElement;
-  inputModelo: HTMLInputElement;
-  botonBuscar: HTMLButtonElement;
+  input: HTMLInputElement;
   panel: HTMLElement;
 }
 
-type ModoBusqueda = 'catalogo' | 'web';
+/** Cuánto esperar sin tecleo antes de buscar en la web sola, cuando el
+ * catálogo local no encontró nada — corto para sentirse automático,
+ * largo para no lanzar una búsqueda real (costo de Tavily+Gemini) por
+ * cada letra de una marca larga. */
+const ESPERA_BUSQUEDA_WEB_MS = 600;
+const temporizadoresBusquedaWeb = new Map<CategoriaLocal, ReturnType<typeof setTimeout>>();
+/** Evita 2 búsquedas web idénticas en vuelo a la vez para la misma
+ * categoría (costo real): guarda qué texto está buscando cada una
+ * ahora mismo, si alguna. Ej.: el temporizador de abajo ya disparó la
+ * búsqueda y, antes de que vuelva, el usuario presiona Enter para
+ * "apurarla" — sin esto, dispararía una segunda llamada idéntica. */
+const busquedaWebEnCurso = new Map<CategoriaLocal, string>();
 
-/** Preferencia de origen del dato por categoría — puramente de UI, no
- * vive en `estado.ts` porque no es algo que el motor evalúe (a
- * diferencia de género/nivel de escucha): sólo decide si `ejecutarBusqueda`
- * puede llamar a la web sola o si el usuario tiene que pedirlo. Default
- * "catalogo" en las 4 — mismo criterio conservador que ya regía el
- * fallback automático (nunca gastar cupo de Gemini/Tavily sin que haga
- * falta). */
-const modoBusqueda: Record<CategoriaLocal, ModoBusqueda> = { spk: 'catalogo', amp: 'catalogo', streamer: 'catalogo', dac: 'catalogo' };
-
-/**
- * Cambia de modo Y limpia lo que hubiera elegido/tipeado del modo
- * anterior — evita que quede un equipo elegido por un modo que ya no
- * está activo (ej. elegido en Catálogo, después se pasa a Búsqueda web
- * y el usuario cree que sigue "sin elegir" cuando en realidad el motor
- * todavía tiene ese equipo cargado).
- */
-function setModoBusqueda(kind: CategoriaLocal, modo: ModoBusqueda): void {
-  modoBusqueda[kind] = modo;
-  document.querySelectorAll<HTMLButtonElement>(`.modo-busqueda-btn[data-kind="${kind}"]`).forEach((b) => {
-    b.setAttribute('aria-pressed', String(b.dataset.modo === modo));
-  });
-  document.getElementById(`mm-cat-${kind}`)?.classList.toggle('hidden', modo !== 'catalogo');
-  document.getElementById(`mm-web-${kind}`)?.classList.toggle('hidden', modo !== 'web');
-
-  pick(kind, '');
-  const selMarca = document.getElementById(`sel-${kind}-marca`) as HTMLSelectElement | null;
-  const selModelo = document.getElementById(`sel-${kind}-modelo`) as HTMLSelectElement | null;
-  if (selMarca) selMarca.value = '';
-  if (selModelo) {
-    selModelo.innerHTML = opcionesModeloHtml([], textosDe(idiomaActual).config.catalogoElegirMarcaPrimero);
-    selModelo.disabled = true;
-  }
-  const p = panelesBuscador().find((x) => x.kind === kind);
-  if (p) {
-    p.inputMarca.value = '';
-    p.inputModelo.value = '';
-    ocultarPanelBuscador(p);
+function cancelarBusquedaWebAutomatica(kind: CategoriaLocal): void {
+  const id = temporizadoresBusquedaWeb.get(kind);
+  if (id !== undefined) {
+    clearTimeout(id);
+    temporizadoresBusquedaWeb.delete(kind);
   }
 }
 
-/**
- * Puebla los 2 `<select>` de catálogo por categoría (marca → modelo) —
- * modo "Catálogo" del selector nuevo en `.picker-head`. A diferencia del
- * buscador de texto (Fuse.js/búsqueda web), acá sólo se puede elegir lo
- * que el catálogo YA tiene: elegir un modelo llama a `pick()` directo,
- * sin paso de "buscar" intermedio — la propia selección ya identifica
- * un único equipo real, sin ambigüedad que resolver.
- */
-function iniciarSelectoresCatalogo(): void {
-  const kinds: CategoriaLocal[] = ['spk', 'amp', 'streamer', 'dac'];
-  for (const kind of kinds) {
-    const selMarca = document.getElementById(`sel-${kind}-marca`) as HTMLSelectElement | null;
-    const selModelo = document.getElementById(`sel-${kind}-modelo`) as HTMLSelectElement | null;
-    if (!selMarca || !selModelo) continue;
-    selMarca.innerHTML = opcionesMarcaHtml(marcasDe(kind), textosDe(idiomaActual).config.catalogoMarcaPlaceholder);
-    selMarca.addEventListener('change', () => {
-      pick(kind, ''); // una marca nueva invalida el modelo ya elegido
-      const marca = selMarca.value;
-      if (!marca) {
-        selModelo.innerHTML = opcionesModeloHtml([], textosDe(idiomaActual).config.catalogoElegirMarcaPrimero);
-        selModelo.disabled = true;
-        return;
-      }
-      selModelo.innerHTML = opcionesModeloHtml(equiposDeMarca(kind, marca), textosDe(idiomaActual).config.catalogoModeloPlaceholder);
-      selModelo.disabled = false;
-    });
-    selModelo.addEventListener('change', () => {
-      pick(kind, selModelo.value);
-    });
-  }
-}
-
-/** Relocaliza los placeholders de los `<select>` de catálogo al cambiar
- * de idioma — las marcas/modelos NO se traducen (nombres propios, ver
- * `tipos-catalogo.ts`), así que sólo hace falta retocar la primera
- * `<option>` de cada uno, nunca reconstruir la lista entera. */
-function actualizarPlaceholdersCatalogo(): void {
-  const t = textosDe(idiomaActual).config;
-  (['spk', 'amp', 'streamer', 'dac'] as const).forEach((kind) => {
-    const selMarca = document.getElementById(`sel-${kind}-marca`) as HTMLSelectElement | null;
-    const selModelo = document.getElementById(`sel-${kind}-modelo`) as HTMLSelectElement | null;
-    if (selMarca?.options[0]) selMarca.options[0].textContent = t.catalogoMarcaPlaceholder;
-    if (selModelo?.options[0]) selModelo.options[0].textContent = selModelo.disabled ? t.catalogoElegirMarcaPrimero : t.catalogoModeloPlaceholder;
-  });
+/** Sólo se llama cuando el catálogo local ya no encontró nada para lo
+ * tipeado (`ejecutarBusqueda`) — todo llamador de acá ya canceló
+ * cualquier temporizador anterior de esta misma categoría antes de
+ * tipear o de forzar la búsqueda, así que no hace falta repetirlo acá. */
+function programarBusquedaWebAutomatica(p: PanelBuscador): void {
+  const id = setTimeout(() => {
+    temporizadoresBusquedaWeb.delete(p.kind);
+    void ejecutarBusqueda(p, true);
+  }, ESPERA_BUSQUEDA_WEB_MS);
+  temporizadoresBusquedaWeb.set(p.kind, id);
 }
 
 function panelesBuscador(): PanelBuscador[] {
   const kinds: CategoriaLocal[] = ['spk', 'amp', 'streamer', 'dac'];
   const resultado: PanelBuscador[] = [];
   for (const kind of kinds) {
-    const inputMarca = document.getElementById(`in-${kind}-marca`) as HTMLInputElement | null;
-    const inputModelo = document.getElementById(`in-${kind}-modelo`) as HTMLInputElement | null;
-    const botonBuscar = document.getElementById(`btn-${kind}-buscar`) as HTMLButtonElement | null;
+    const input = document.getElementById(`in-${kind}`) as HTMLInputElement | null;
     const panel = document.getElementById(`panel-${kind}`);
-    if (inputMarca && inputModelo && botonBuscar && panel) resultado.push({ kind, inputMarca, inputModelo, botonBuscar, panel });
+    if (input && panel) resultado.push({ kind, input, panel });
   }
   return resultado;
 }
@@ -633,26 +574,40 @@ function mostrarPanelBuscador(p: PanelBuscador, html: string): void {
   p.panel.classList.remove('hidden');
 }
 
+/** Vacía la categoría elegida: limpia el equipo, el campo de texto y
+ * cualquier panel de resultados abierto — el botón "Quitar" de
+ * Configurar (ver `wireEventos`). También cancela una búsqueda web
+ * automática que estuviera por dispararse todavía para esta categoría. */
+function quitarEquipo(kind: CategoriaLocal): void {
+  pick(kind, '');
+  cancelarBusquedaWebAutomatica(kind);
+  const p = panelesBuscador().find((x) => x.kind === kind);
+  if (p) {
+    p.input.value = '';
+    ocultarPanelBuscador(p);
+  }
+}
+
 /** Un equipo encontrado (local, web o manual) siempre termina acá: reusa
  * `pick()` — misma limpieza de estado, mismo repintado de `.info`, mismo
  * `refrescar()` que ya habilita "Analizar" — cero lógica nueva. Además
- * refleja en los 2 campos de texto qué quedó elegido, para que el
+ * refleja en el campo de texto el nombre completo (marca incluida, tal
+ * cual lo guarda el catálogo) de lo que quedó elegido, para que el
  * usuario vea confirmado lo que tipeó (o corrigió, si había un error). */
-function elegirEquipoEncontrado(p: PanelBuscador, id: string, marca: string, nombre: string): void {
+function elegirEquipoEncontrado(p: PanelBuscador, id: string, nombre: string): void {
   pick(p.kind, id);
-  p.inputMarca.value = marca;
-  p.inputModelo.value = nombre.startsWith(marca) ? nombre.slice(marca.length).trim() : nombre;
+  p.input.value = nombre;
   ocultarPanelBuscador(p);
 }
 
 /** Sólo para resolver el click de un resultado ya mostrado (local o de
  * una búsqueda anterior) — el id siempre existe en catálogo o registro
  * en ese momento, pero el try/catch cubre el caso defensivo de que no. */
-function buscarEquipoPorId(kind: CategoriaLocal, id: string): { marca: string; nombre: string } | null {
+function buscarEquipoPorId(kind: CategoriaLocal, id: string): string | null {
   try {
-    if (kind === 'spk') return buscarParlante(id);
-    if (kind === 'amp') return buscarAmplificador(id);
-    return buscarFuente(id);
+    if (kind === 'spk') return buscarParlante(id).nombre;
+    if (kind === 'amp') return buscarAmplificador(id).nombre;
+    return buscarFuente(id).nombre;
   } catch {
     return null;
   }
@@ -687,55 +642,54 @@ function wireAccionesSinResultado(p: PanelBuscador, marca: string, modelo: strin
     p.panel.querySelector('.manual-usar-sin-datos')?.addEventListener('click', () => {
       const equipo = construirFuenteWeb(kind, marca, modelo, { salidaV: null, impedanciaSalidaOhm: null }, null);
       registrarEquipo(equipo);
-      elegirEquipoEncontrado(p, equipo.id, equipo.marca, equipo.nombre);
+      elegirEquipoEncontrado(p, equipo.id, equipo.nombre);
     });
   }
 }
 
 /**
- * Orquesta el flujo completo de una búsqueda: catálogo curado local
- * primero (Fuse.js, $0, instantáneo) → si no hay nada Y hay marca+modelo
- * tipeados, búsqueda web (`/api/buscar-equipo`) → si tampoco, ficha
- * manual. Con los 2 campos vacíos, lista el catálogo completo de la
- * categoría (explorar sin saber qué buscar) — lo único bueno que tenían
- * los 2 `<select>` en cascada que esto reemplaza.
+ * Orquesta el flujo completo de una búsqueda a partir de un único campo
+ * de texto: catálogo curado local primero (Fuse.js, $0, instantáneo —
+ * el texto completo entra como una sola consulta, sin separar marca de
+ * modelo, ver `buscarLocal`) → si no hay nada Y el campo no está vacío,
+ * búsqueda web (`/api/buscar-equipo`) → si tampoco, ficha manual. Con
+ * el campo vacío, lista el catálogo completo de la categoría (explorar
+ * sin saber qué buscar).
  *
  * `forzarWeb` (default false): salta el catálogo local y va directo a
- * la web, sin importar si Fuse.js encontraría algo — lo dispara el
- * botón "ninguno de estos es mi equipo" de `modeloListaResultados`. Sin
- * esto, un candidato local parecido pero equivocado (ej. "Yamaha
- * A-S1200" al buscar "Yamaha A-S3200") bloqueaba la búsqueda web sin
- * dar ningún camino hacia adelante — bug real reportado por el usuario.
+ * la web. La dispara el botón "ninguno de estos es mi equipo" de
+ * `modeloListaResultados`, la tecla Enter, o — sin que el usuario haga
+ * nada — el temporizador de `programarBusquedaWebAutomatica` cuando el
+ * catálogo local no encontró nada. Sin el botón explícito, un candidato
+ * local parecido pero equivocado (ej. "Yamaha A-S1200" al buscar "Yamaha
+ * A-S3200") bloquearía la búsqueda web sin dar ningún camino hacia
+ * adelante — bug real reportado por el usuario; por eso ese caso
+ * (Fuse.js SÍ encuentra algo, aunque sea lo que no es) nunca programa el
+ * temporizador automático, sólo ofrece el botón.
  *
- * El selector "Catálogo"/"Búsqueda web" de `.picker-head` (`modoBusqueda`)
- * cuenta como un `forzarWeb` implícito cuando está en "web": el usuario
- * ya declaró que quiere ir directo a la web para esta categoría. En modo
- * "Catálogo", si Fuse.js no encuentra nada, esto YA NO cae solo a la web
- * (como hacía antes de este selector) — muestra un panel dedicado con un
- * único click para pasar a la web sólo si el usuario lo pide.
+ * Sólo para la búsqueda web hace falta marca y modelo por separado —
+ * `separarMarcaModelo` los separa recién acá, nunca antes.
  */
 async function ejecutarBusqueda(p: PanelBuscador, forzarWeb = false): Promise<void> {
-  const marca = p.inputMarca.value.trim();
-  const modelo = p.inputModelo.value.trim();
+  const texto = p.input.value.trim();
   const t = textosDe(idiomaActual).config;
-  const irDirectoAWeb = forzarWeb || modoBusqueda[p.kind] === 'web';
 
-  if (!irDirectoAWeb) {
-    const locales = buscarLocal(p.kind, marca, modelo);
-    const explorando = marca === '' && modelo === '';
+  if (!forzarWeb) {
+    const locales = buscarLocal(p.kind, texto, '');
+    const explorando = texto === '';
     if (explorando || locales.length > 0) {
       mostrarPanelBuscador(p, modeloListaResultados(locales, p.kind, idiomaActual, !explorando, !explorando));
       return;
     }
-    if (!explorando) {
-      mostrarPanelBuscador(p, modeloSinCoincidenciasLocales(idiomaActual));
-      return;
-    }
+    mostrarPanelBuscador(p, modeloSinCoincidenciasLocales(idiomaActual));
+    programarBusquedaWebAutomatica(p);
+    return;
   }
 
-  if (marca === '' || modelo === '') {
-    // La API exige los dos campos — con sólo uno tipeado no hay nada
-    // que buscar en la web, directo a la ficha manual.
+  const { marca, modelo } = separarMarcaModelo(texto, p.kind);
+  if (modelo === '') {
+    // Nada tipeado (o sólo una marca reconocida, sin nada más): no hay
+    // modelo que buscar en la web, directo a la ficha manual.
     mostrarPanelManual(p, t.buscarEstadoSinResultado, marca, modelo);
     return;
   }
@@ -745,9 +699,10 @@ async function ejecutarBusqueda(p: PanelBuscador, forzarWeb = false): Promise<vo
     mostrarPanelManual(p, t.buscarEstadoOffline, marca, modelo);
     return;
   }
+  if (busquedaWebEnCurso.get(p.kind) === texto) return; // ya hay una búsqueda idéntica en vuelo
 
   mostrarPanelBuscador(p, modeloEstadoBusqueda(t.buscarEstadoBuscandoWeb));
-  p.botonBuscar.disabled = true;
+  busquedaWebEnCurso.set(p.kind, texto);
   try {
     const res = await fetch('/api/buscar-equipo', {
       method: 'POST',
@@ -755,9 +710,10 @@ async function ejecutarBusqueda(p: PanelBuscador, forzarWeb = false): Promise<vo
       body: JSON.stringify({ categoria: CATEGORIA_BUSQUEDA[p.kind], marca, modelo }),
     });
     const datos = await res.json();
+    if (p.input.value.trim() !== texto) return; // el usuario ya tipeó otra cosa: esta respuesta quedó obsoleta
     if (datos.ok) {
       registrarEquipo(datos.equipo);
-      elegirEquipoEncontrado(p, datos.equipo.id, datos.equipo.marca, datos.equipo.nombre);
+      elegirEquipoEncontrado(p, datos.equipo.id, datos.equipo.nombre);
     } else {
       const textoPorCodigo: Record<string, string> = {
         'region-restringida': t.buscarEstadoRegionRestringida,
@@ -768,29 +724,24 @@ async function ejecutarBusqueda(p: PanelBuscador, forzarWeb = false): Promise<vo
       mostrarPanelManual(p, textoPorCodigo[datos.codigo] ?? t.buscarEstadoError, marca, modelo);
     }
   } catch {
-    mostrarPanelManual(p, t.buscarEstadoError, marca, modelo);
+    if (p.input.value.trim() === texto) mostrarPanelManual(p, t.buscarEstadoError, marca, modelo);
   } finally {
-    p.botonBuscar.disabled = false;
+    if (busquedaWebEnCurso.get(p.kind) === texto) busquedaWebEnCurso.delete(p.kind);
   }
 }
 
 function iniciarBuscadorEquipos(): void {
-  document.querySelectorAll<HTMLButtonElement>('.modo-busqueda-btn').forEach((b) => {
-    b.addEventListener('click', () => {
-      const kind = b.dataset.kind as CategoriaLocal;
-      const modo = b.dataset.modo as ModoBusqueda;
-      setModoBusqueda(kind, modo);
-    });
-  });
   for (const p of panelesBuscador()) {
-    p.botonBuscar.addEventListener('click', () => void ejecutarBusqueda(p));
-    [p.inputMarca, p.inputModelo].forEach((input) => {
-      input.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          void ejecutarBusqueda(p);
-        }
-      });
+    p.input.addEventListener('input', () => {
+      cancelarBusquedaWebAutomatica(p.kind); // el usuario sigue escribiendo: reinicia la espera
+      void ejecutarBusqueda(p);
+    });
+    p.input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        cancelarBusquedaWebAutomatica(p.kind);
+        void ejecutarBusqueda(p, true);
+      }
     });
     // Delegado (el contenido de p.panel se reemplaza en cada búsqueda) —
     // mismo patrón que #plan-hint/RECALCULAR: un listener puesto directo
@@ -798,14 +749,15 @@ function iniciarBuscadorEquipos(): void {
     p.panel.addEventListener('click', (ev) => {
       const target = ev.target as HTMLElement;
       if (target.closest('.buscar-ninguno-web')) {
+        cancelarBusquedaWebAutomatica(p.kind);
         void ejecutarBusqueda(p, true);
         return;
       }
       const boton = target.closest<HTMLElement>('.resultado-item');
       const id = boton?.dataset.elegirId;
       if (!id) return;
-      const equipo = buscarEquipoPorId(p.kind, id);
-      if (equipo) elegirEquipoEncontrado(p, id, equipo.marca, equipo.nombre);
+      const nombre = buscarEquipoPorId(p.kind, id);
+      if (nombre) elegirEquipoEncontrado(p, id, nombre);
     });
   }
 }
@@ -1559,7 +1511,6 @@ function cambiarIdioma(idioma: Idioma): void {
   actualizarAlfas();
   actualizarBadgesNivelGenero();
   actualizarResumenSala();
-  actualizarPlaceholdersCatalogo();
   repintarMatchDelMes();
 
   (['spk', 'amp', 'streamer', 'dac'] as const).forEach((kind) => {
@@ -2221,7 +2172,7 @@ function wireEventos(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-quitar-equipo]').forEach((b) => {
     b.addEventListener('click', () => {
       const kind = b.dataset.quitarEquipo as CategoriaLocal;
-      setModoBusqueda(kind, modoBusqueda[kind]);
+      quitarEquipo(kind);
     });
   });
   document.querySelectorAll<HTMLDialogElement>('dialog.equipo-dialogo').forEach((d) => {
@@ -2383,7 +2334,6 @@ function main(): void {
   aplicarCromoEstatico(idiomaActual);
   wireEventos();
   iniciarBuscadorEquipos();
-  iniciarSelectoresCatalogo();
 
   const escala = document.getElementById('pw-scale');
   if (escala) construirEscala(escala);

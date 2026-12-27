@@ -20,3 +20,12 @@ apps/web/dist/
 # pero nunca se commitea: .obsidian/ trae la API key del plugin Local REST
 # API en texto plano.
 /obsidian-vault/
+
+# Obsidian (2026-11-28): el dueño abre yo/ como bóveda; su configuración y las
+# notas sueltas sin título no se commitean.
+.obsidian/
+/yo/Sin título*
+/yo/Untitled*
+
+.vercel
+.env*

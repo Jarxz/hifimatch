@@ -83,24 +83,40 @@ function indiceDe(categoria: CategoriaLocal): Fuse<EquipoCatalogo> {
   return indice;
 }
 
-/** Marcas únicas de una categoría, alfabéticas — para el `<select>` de
- * marca del modo "Catálogo" (`main.ts`, `iniciarSelectoresCatalogo`):
- * a diferencia de `buscarLocal` (difuso, para texto tipeado), acá se
- * listan las opciones reales tal cual existen en el catálogo, sin
- * normalizar acentos ni mayúsculas — son justo las que el usuario ve. */
+/** Marcas únicas de una categoría, alfabéticas, tal cual existen en el
+ * catálogo (sin normalizar acentos ni mayúsculas) — usada por
+ * `separarMarcaModelo` para reconocer una marca real al principio de lo
+ * tipeado. */
 export function marcasDe(categoria: CategoriaLocal): string[] {
   const marcas = new Set(catalogoDe(categoria).map((e) => e.marca));
   return [...marcas].sort((a, b) => a.localeCompare(b));
 }
 
-/** Equipos de una marca, ordenados por nombre — para poblar el `<select>`
- * de modelo una vez elegida la marca. Comparación exacta (`===`), no
- * normalizada: `marca` sale de las opciones ya generadas por
- * `marcasDe`, nunca de texto tipeado a mano. */
-export function equiposDeMarca(categoria: CategoriaLocal, marca: string): EquipoCatalogo[] {
-  return catalogoDe(categoria)
-    .filter((e) => e.marca === marca)
-    .sort((a, b) => a.nombre.localeCompare(b.nombre));
+/**
+ * Separa un texto único tipeado en un solo campo ("Focal Aria 906") en
+ * marca+modelo — sólo hace falta para la búsqueda WEB
+ * (`/api/buscar-equipo`), que sí espera los dos por separado;
+ * `buscarLocal` no lo necesita, ya funciona bien con el texto completo
+ * como un solo campo (ver buscadorLocal.test.ts). Nunca adivina una
+ * marca: sólo reconoce un prefijo que coincide EXACTO con una marca
+ * real de `marcasDe` para esta categoría (normalizando acentos/
+ * mayúsculas sólo para comparar, nunca para el valor que se devuelve).
+ * Las marcas más largas se prueban primero, para que una de dos
+ * palabras ("Cambridge Audio") no quede cortada en la primera. Sin
+ * coincidencia, todo el texto queda como `modelo` y `marca` vacía —
+ * igual de válido para la API.
+ */
+export function separarMarcaModelo(texto: string, categoria: CategoriaLocal): { marca: string; modelo: string } {
+  const t = texto.trim();
+  const tNorm = normalizarTexto(t);
+  const marcas = [...marcasDe(categoria)].sort((a, b) => b.length - a.length);
+  for (const marca of marcas) {
+    const marcaNorm = normalizarTexto(marca);
+    if (tNorm === marcaNorm || tNorm.startsWith(marcaNorm + ' ')) {
+      return { marca, modelo: t.slice(marca.length).trim() };
+    }
+  }
+  return { marca: '', modelo: t };
 }
 
 /**

@@ -6,6 +6,7 @@
  */
 import type { Confianza } from '../../engine/src/tipos.ts';
 import type { Localizado } from './idioma.ts';
+import type { FormaParlante, FormaAmplificador, FormaFuente } from './forma.ts';
 
 /**
  * Un dato físico con su cita y confianza, igual disciplina que
@@ -38,6 +39,11 @@ export interface ParlanteCat {
   potenciaRecMinW: number | null;
   potenciaRecMaxW: number | null;
   maxSplDb: number | null;
+  /** Silueta genérica para la sala en 3D — nunca una réplica del modelo
+   * real ni un dato físico (ver forma.ts). Sin curar en la mayoría de las
+   * fichas hoy: `formaDeParlante()` cae a la forma por defecto de la
+   * categoría cuando falta. */
+  forma?: FormaParlante;
   chipsExtra: readonly Localizado[]; // chips que no se pueden derivar de campos numéricos
   fuentes: readonly string[]; // referencias bibliográficas — NO se traducen
   pendiente?: Localizado; // qué dato falta y por qué, si aplica
@@ -55,6 +61,8 @@ export interface AmplificadorCat {
   sensEntradaMv: number | null;
   impedanciaEntradaOhm: number | null;
   factorAmortiguamiento: number | null; // referido a 8 Ω — ver packages/engine/src/amortiguamiento.ts
+  /** Ver el comentario equivalente en ParlanteCat.forma. */
+  forma?: FormaAmplificador;
   chipsExtra: readonly Localizado[];
   fuentes: readonly string[];
   pendiente?: Localizado;
@@ -77,6 +85,8 @@ export interface FuenteCat {
   impedanciaSalidaOhm: number | null;
   fuente: Localizado; // Fuente lleva un solo par fuente/confianza, no por campo (igual que tipos.ts)
   confianza: Confianza;
+  /** Ver el comentario equivalente en ParlanteCat.forma. */
+  forma?: FormaFuente;
   chipsExtra: readonly Localizado[];
   fuentes: readonly string[];
   pendiente?: Localizado;
