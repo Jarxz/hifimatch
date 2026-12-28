@@ -21,16 +21,16 @@
  */
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import type { DisposicionVisualSala3d, EstadoReflexion, LimitesSala, LineaReflexion, PiezaMuro, Punto3 } from './geometriaSala3d.ts';
-import { ANCLA_RACK_SEPARACION_M } from './geometriaSala3d.ts';
+import type { DisposicionVisualSala3d, EstadoReflexion, LimitesSala, LineaReflexion, PiezaMuro, Punto3, TamanoSubwoofer } from './geometriaSala3d.ts';
+import { ANCLA_RACK_SEPARACION_M, colorMapaGraves } from './geometriaSala3d.ts';
 import type { MaterialMuro, MaterialPiso } from '../../../../packages/engine/src/reverberacion.ts';
 import type { Punto } from '../../../../packages/engine/src/sala.ts';
 import type { FormaParlante, FormaAmplificador, FormaFuente } from '../../../../packages/data/src/forma.ts';
 import type { ApoyoParlantes, AsientoTipo } from '../estado.ts';
 
-export type SlotEquipo = 'parlanteIzq' | 'parlanteDer' | 'amplificador' | 'streamer' | 'dac';
-export const SLOTS: readonly SlotEquipo[] = ['parlanteIzq', 'parlanteDer', 'amplificador', 'streamer', 'dac'];
-export type ObjetivoArrastre = 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'rack' | 'mesa';
+export type SlotEquipo = 'parlanteIzq' | 'parlanteDer' | 'amplificador' | 'streamer' | 'dac' | 'sub1' | 'sub2';
+export const SLOTS: readonly SlotEquipo[] = ['parlanteIzq', 'parlanteDer', 'amplificador', 'streamer', 'dac', 'sub1', 'sub2'];
+export type ObjetivoArrastre = 'parlanteIzq' | 'parlanteDer' | 'asiento' | 'rack' | 'mesa' | 'sub1' | 'sub2';
 /** Una superficie que se toca en la sala: sólo los muros (el piso se toca al
  * girar la cámara y el cielo no se dibuja). */
 export type MuroTocado = 'frontal' | 'posterior' | 'izquierdo' | 'derecho';
@@ -55,6 +55,24 @@ export interface ExtrasEscena {
   reflexiones?: readonly LineaReflexion[];
   /** Cotas de «Medidas» (`cotasDe`); vacío o ausente, nada. */
   cotas?: readonly CotaEscena[];
+  /** Mapa de graves de «Ver el sonido» (`graves.ts` del motor); `null` o
+   * ausente, nada. */
+  mapaGraves?: MapaGravesEscena | null;
+  /** El elemento de muro elegido (su `id`): lleva un marco arena alrededor;
+   * `null` o ausente, ninguno. */
+  elementoElegido?: string | null;
+}
+
+/** El mapa de graves sobre el piso de la sala cerrada (el modelo no cubre la
+ * zona abierta): dB respecto del promedio, fila a fila desde el muro de los
+ * parlantes, como lo entrega el motor. Si `nivelesDb` es el mismo arreglo,
+ * no se vuelve a pintar. */
+export interface MapaGravesEscena {
+  anchoM: number;
+  largoM: number;
+  puntosX: number;
+  puntosY: number;
+  nivelesDb: readonly number[];
 }
 
 /** Arena de la interfaz (sala3d-especificacion.md, «Reglas que no cambian»):
@@ -66,6 +84,9 @@ const TONO: Record<'ok' | 'warn' | 'alert' | 'nulo', number> = { ok: 0x9fcfae, w
 const COLOR_REFLEXION: Record<EstadoReflexion, number> = { fuerte: TONO.warn, absorbida: TONO.ok, fueraDeRango: TONO.nulo };
 /** Cotas de «Medidas», del color de su etiqueta (la de la maqueta). */
 const COLOR_COTA = 0xf0c07a;
+/** Cable del subwoofer: gris claro, el de la maqueta. No toma el color del
+ * resultado porque ninguna regla del motor evalúa el subwoofer todavía. */
+const COLOR_CABLE_SUB = 0xb9b9b4;
 
 // ---- medidas ilustrativas (m) ----
 const GROSOR_MURO_M = 0.08;
@@ -80,6 +101,11 @@ const RACK_ALTO_SUPERIOR_M = RACK.repisas[2]! + RACK.grosor / 2;
 const RACK_ALTO_MEDIO_M = RACK.repisas[1]! + RACK.grosor / 2;
 /** Lado de la mesa cuadrada; con sus sillas ocupa 2 × `MARGEN_MESA_M`. */
 const MESA_LADO_M = 0.8;
+/** Lado del cubo de cada subwoofer, el de la maqueta (`MARGEN_SUBWOOFER_M`
+ * de `geometriaSala3d.ts` es la mitad del grande y un centímetro). */
+const LADO_SUBWOOFER_M: Record<TamanoSubwoofer, number> = { chico: 0.32, grande: 0.42 };
+/** Alto de los pies del subwoofer. */
+const PIES_SUBWOOFER_M = 0.03;
 /** Altura desde la que cae un equipo al elegirlo (spec, «Cómo entran»). */
 export const ALTURA_CAIDA_M = 0.8;
 
@@ -323,6 +349,13 @@ function silueta(ancho: number, alto: number, fondo: number): THREE.Group {
 /** Holgura total (mitad por lado) del volumen de toque de un parlante. */
 const HOLGURA_TOQUE_M = 0.16;
 
+/** Elementos del muro (ventana, cuadro…): holgura por lado del volumen de
+ * toque, cuánto entra ese volumen en la sala desde la cara del muro (en
+ * planta el elemento se ve de canto) y el ancho del marco del elegido. */
+const HOLGURA_TOQUE_ELEMENTO_M = 0.04;
+const FONDO_TOQUE_ELEMENTO_M = 0.16;
+const MARCO_ELEGIDO_M = 0.06;
+
 /** Caja que no se dibuja (`material.visible = false`) pero que el Raycaster sí
  * toca: el gabinete y el atril son finos en pantalla — en un teléfono, unos
  * pocos píxeles — y así el parlante se toma también por su contorno. */
@@ -497,6 +530,24 @@ function construirFuente(forma: FormaFuente): Electronica {
     g.add(en(new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.006, 0.003), leds[i === 0 ? 1 : 0]!), -ancho * 0.3 + i * 0.022, alto / 2 + 0.006, fondo / 2 + 0.002));
   });
   return { g, emisivos: leds, luz: null, medidas: [ancho, alto + 0.006, fondo] };
+}
+
+/** Subwoofer: cubo lacado con reflejo suave, cuatro pies metálicos, el cono
+ * al frente y una luz diminuta de encendido (spec, «Equipos»). Grafito el
+ * compacto y nogal el grande: nunca casi negros, como pide la spec (la
+ * maqueta usa 0x101112 para el compacto). */
+function construirSubwoofer(tamano: TamanoSubwoofer): Electronica {
+  const g = new THREE.Group();
+  const s = LADO_SUBWOOFER_M[tamano];
+  const laca = mat(tamano === 'chico' ? 0x3a3d40 : 0x5a3826, { roughness: 0.22, metalness: 0.2 });
+  g.add(en(cajaR(s, s, s, laca, 0.012), 0, PIES_SUBWOOFER_M + s / 2, 0));
+  const metal = mat(0x9a9c9a, { metalness: 0.8, roughness: 0.32 });
+  const d = s / 2 - 0.045;
+  for (const [x, z] of [[-d, -d], [d, -d], [-d, d], [d, d]] as const) g.add(en(cilindro(0.016, PIES_SUBWOOFER_M, metal), x, PIES_SUBWOOFER_M / 2, z));
+  g.add(en(woofer(s * 0.34), 0, PIES_SUBWOOFER_M + s / 2, s / 2 + 0.001));
+  const led = emisivo(0x0d1a2a, 0x7fb8ff, 2.2);
+  g.add(en(new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.008, 0.003), led), s / 2 - 0.035, PIES_SUBWOOFER_M + 0.035, s / 2 + 0.002));
+  return { g, emisivos: [led], luz: null, medidas: [s, s + PIES_SUBWOOFER_M, s] };
 }
 
 // ---- muebles ----
@@ -775,6 +826,10 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
 
   // Muros.
   const muros: MuroEscena[] = [];
+  /** Los elementos sueltos de los muros, por `id`: su grupo, de qué lado mira
+   * la cara del muro, el largo del muro, la altura del centro al construir y
+   * la caja de lo dibujado (en el marco del grupo, para el marco del elegido). */
+  const sueltos = new Map<string, { grupo: THREE.Group; haciaAdentro: number; largo: number; vBase: number; dibujo: { ancho: number; alto: number; x: number; y: number } }>();
   for (const m of v.muros) {
     if (!m.visible || m.material === 'vacio') continue;
     const dx = m.b.x - m.a.x;
@@ -816,8 +871,30 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
     for (const p of m.piezas) {
       if (p.tipo === 'vidrioCompleto') continue;
       const pieza = construirPieza(p);
-      pieza.position.x = haciaAdentro * ((p.u0 + p.u1) / 2 - largo / 2);
-      cara.add(pieza);
+      const x = haciaAdentro * ((p.u0 + p.u1) / 2 - largo / 2);
+      if (!p.id) {
+        pieza.position.x = x;
+        cara.add(pieza);
+        continue;
+      }
+      // Un elemento suelto: va en su propio grupo, que el arrastre mueve
+      // entero (`aplicarPosiciones`), con un volumen invisible algo mayor
+      // para tomarlo con facilidad.
+      // Lo que ocupa la pieza dibujada (el marco de la puerta y el alféizar de
+      // la ventana asoman de su medida): de ahí salen el volumen y el marco.
+      const caja = new THREE.Box3().setFromObject(pieza);
+      const dibujo = { ancho: caja.max.x - caja.min.x, alto: caja.max.y - caja.min.y, x: (caja.min.x + caja.max.x) / 2, y: (caja.min.y + caja.max.y) / 2 };
+      const fondoToque = Math.max(FONDO_TOQUE_ELEMENTO_M, caja.max.z + 0.02);
+      const suelto = new THREE.Group();
+      suelto.add(pieza);
+      const toque = volumenToque(dibujo.ancho + 2 * HOLGURA_TOQUE_ELEMENTO_M, dibujo.alto + 2 * HOLGURA_TOQUE_ELEMENTO_M, fondoToque);
+      toque.position.set(dibujo.x, dibujo.y, fondoToque / 2);
+      suelto.add(toque);
+      suelto.position.x = x;
+      const id = p.id;
+      suelto.traverse((n) => (n.userData.elementoMuro = id));
+      sueltos.set(id, { grupo: suelto, haciaAdentro, largo, vBase: (p.v0 + p.v1) / 2, dibujo });
+      cara.add(suelto);
     }
     objeto.add(cara);
     // Tocar el muro (o lo que cuelga de él) lo selecciona en el panel.
@@ -834,6 +911,17 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
             : (c: THREE.Vector3) => c.x > borde;
     muros.push({ nombre: m.nombre, objeto, afuera });
   }
+
+  // El marco del elemento elegido: un rectángulo arena detrás de la pieza
+  // que asoma alrededor. Sólo dibujo: no se toca.
+  const marcoElegido = sinToque(
+    new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: ARENA, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 })
+    )
+  );
+  marcoElegido.visible = false;
+  grupo.add(marcoElegido);
 
   // Alfombra sobre el piso (`alfombraDe`): sólo dibujo, con su grano a escala
   // real aunque cambie de tamaño al mover los parlantes o el asiento.
@@ -937,6 +1025,69 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
   // Sobre el mueble, los equipos siguen a los parlantes: no se arrastran solos.
   if (!v.mueble.visible) etiquetar(rack, 'rack');
 
+  // Subwoofers, en el piso: el segundo sólo existe con «Dos iguales»; sin
+  // subwoofer, la silueta arena del primero muestra dónde iría. Sólo un
+  // subwoofer elegido se toma: su silueta queda junto al parlante derecho en
+  // la vista general y le quitaba el toque (prueba en Chrome, bloque 8). Sin
+  // volumen de toque: el cubo ya es grande en pantalla.
+  for (const k of ['sub1', 'sub2'] as const) {
+    const sv = v.subwoofers[k];
+    const s = slotVacio(grupo, 0, 0, 0);
+    llenarElectronica(s, construirSubwoofer(v.subwoofers.tamano), sv.presente);
+    s.raiz.visible = sv.visible;
+    if (sv.presente) etiquetar(s.raiz, k);
+    slots[k] = s;
+  }
+
+  // Mapa de graves: una textura de puntosX × puntosY (un píxel por punto del
+  // motor, suavizado por la GPU) en un plano sobre el piso y la alfombra, como
+  // en la maqueta. Transparente y sin escribir profundidad: los muebles lo tapan.
+  const lienzoGraves = document.createElement('canvas');
+  let texGraves: THREE.CanvasTexture | null = null;
+  const materialGraves = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false });
+  const planoGraves = sinToque(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), materialGraves));
+  planoGraves.rotation.x = -Math.PI / 2;
+  planoGraves.renderOrder = 1;
+  planoGraves.visible = false;
+  grupo.add(planoGraves);
+  let nivelesPintados: readonly number[] | null = null;
+
+  function ponerMapaGraves(m: MapaGravesEscena | null | undefined): void {
+    if (!m) {
+      planoGraves.visible = false;
+      return;
+    }
+    planoGraves.scale.set(m.anchoM, m.largoM, 1);
+    planoGraves.position.set(m.anchoM / 2, 0.016, m.largoM / 2);
+    planoGraves.visible = true;
+    if (m.nivelesDb === nivelesPintados && texGraves) return;
+    const nuevoTamano = lienzoGraves.width !== m.puntosX || lienzoGraves.height !== m.puntosY;
+    if (nuevoTamano) {
+      lienzoGraves.width = m.puntosX;
+      lienzoGraves.height = m.puntosY;
+    }
+    const ctx = lienzoGraves.getContext('2d');
+    if (!ctx) return;
+    const img = ctx.createImageData(m.puntosX, m.puntosY);
+    // La fila 0 del lienzo queda junto al muro de los parlantes: con el plano
+    // tendido (rotation.x = −π/2) el borde de arriba de la textura mira a −Z.
+    m.nivelesDb.forEach((db, k) => img.data.set(colorMapaGraves(db), k * 4));
+    ctx.putImageData(img, 0, 0);
+    if (!texGraves || nuevoTamano) {
+      texGraves?.dispose();
+      texGraves = new THREE.CanvasTexture(lienzoGraves);
+      texGraves.colorSpace = THREE.SRGBColorSpace;
+      texGraves.magFilter = THREE.LinearFilter;
+      texGraves.minFilter = THREE.LinearFilter;
+      texGraves.generateMipmaps = false;
+      materialGraves.map = texGraves;
+      materialGraves.needsUpdate = true;
+    } else {
+      texGraves.needsUpdate = true;
+    }
+    nivelesPintados = m.nivelesDb;
+  }
+
   // Líneas que se rehacen en cada movimiento: triángulo y cables.
   const lineas = new THREE.Group();
   grupo.add(lineas);
@@ -972,6 +1123,19 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
         const q = (k2: number) => new THREE.Vector3(a.x + (b.x - a.x) * k2, 0.012, a.z + (b.z - a.z) * k2);
         const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([a, q(0.12), q(0.5), q(0.88), b]), 48, 0.008, 6), mat(c, { roughness: 0.45 }));
         // Qué parlante alimenta: la animación de entrada lo dibuja de a poco.
+        m.userData.slot = k;
+        lineas.add(sinToque(m));
+        cables.push(m);
+      }
+      // Del rack a la entrada de atrás de cada subwoofer, también por el piso.
+      for (const k of ['sub1', 'sub2'] as const) {
+        const sv = vv.subwoofers[k];
+        if (!sv.presente || !sv.visible) continue;
+        const atras = -Math.cos(sv.anguloRad) * (LADO_SUBWOOFER_M[vv.subwoofers.tamano] / 2 + 0.01);
+        const a = new THREE.Vector3(r.x, RACK_ALTO_SUPERIOR_M + 0.03, r.y - 0.15);
+        const b = new THREE.Vector3(sv.posicion.x, PIES_SUBWOOFER_M + 0.08, sv.posicion.y + atras);
+        const q = (k2: number) => new THREE.Vector3(a.x + (b.x - a.x) * k2, 0.012, a.z + (b.z - a.z) * k2);
+        const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([a, q(0.12), q(0.5), q(0.88), b]), 48, 0.006, 6), mat(COLOR_CABLE_SUB, { roughness: 0.5 }));
         m.userData.slot = k;
         lineas.add(sinToque(m));
         cables.push(m);
@@ -1046,7 +1210,34 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
     // `rotation.y = -θ` lleva el +X local a la dirección izquierdo → derecho.
     rack.rotation.y = vv.mueble.visible ? -vv.mueble.anguloRad : 0;
     mesa.position.set(vv.mesa.posicion.x, 0, vv.mesa.posicion.y);
+    for (const k of ['sub1', 'sub2'] as const) {
+      const sv = vv.subwoofers[k];
+      slots[k].raiz.position.set(sv.posicion.x, 0, sv.posicion.y);
+      // El frente (+Z local) hacia adentro de la sala.
+      slots[k].raiz.rotation.y = sv.anguloRad;
+    }
+    // Los elementos sueltos de cada muro, a lo largo de su muro y a su
+    // altura; el elegido, con el marco detrás.
+    const elegido = ex.elementoElegido ? sueltos.get(ex.elementoElegido) : undefined;
+    for (const m of vv.muros) {
+      for (const p of m.piezas) {
+        const s = p.id ? sueltos.get(p.id) : undefined;
+        if (!s) continue;
+        s.grupo.position.x = s.haciaAdentro * ((p.u0 + p.u1) / 2 - s.largo / 2);
+        s.grupo.position.y = (p.v0 + p.v1) / 2 - s.vBase;
+      }
+    }
+    if (elegido) {
+      if (marcoElegido.parent !== elegido.grupo) elegido.grupo.add(marcoElegido);
+      marcoElegido.scale.set(elegido.dibujo.ancho + 2 * MARCO_ELEGIDO_M, elegido.dibujo.alto + 2 * MARCO_ELEGIDO_M, 1);
+      marcoElegido.position.set(elegido.dibujo.x, elegido.dibujo.y, 0.004);
+      marcoElegido.visible = true;
+    } else {
+      if (marcoElegido.parent !== grupo) grupo.add(marcoElegido);
+      marcoElegido.visible = false;
+    }
     rehacerLineas(vv, ex);
+    ponerMapaGraves(ex.mapaGraves);
   }
 
   aplicarPosiciones(v, extras);
@@ -1092,6 +1283,7 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
     },
     dispose(): void {
       texturasPropias.forEach((x) => x.dispose());
+      texGraves?.dispose();
       liberarObjeto(grupo);
     },
   };

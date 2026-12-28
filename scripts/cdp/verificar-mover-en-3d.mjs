@@ -19,6 +19,14 @@ const SALIDA = join(tmpdir(), 'capturas-mover-en-3d');
 mkdirSync(SALIDA, { recursive: true });
 const BASE = `http://127.0.0.1:${PUERTO_WEB}`;
 const SOLO = process.argv[2] ?? 'todo';
+// El argumento es una sección, no una carpeta (las capturas van siempre a
+// SALIDA): con un nombre desconocido el script no probaba nada y aun así
+// decía «FALLAS: 0».
+const SECCIONES = ['todo', 'parlante', 'sincambios', 'rack', 'asiento', 'candado', 'fria', 'en', 'file'];
+if (!SECCIONES.includes(SOLO)) {
+  console.error(`Sección desconocida: «${SOLO}». Usa una de estas: ${SECCIONES.join(', ')} (sin argumento: todo).`);
+  process.exit(2);
+}
 
 let fallas = 0;
 function chequear(nombre, ok, detalle = '') {

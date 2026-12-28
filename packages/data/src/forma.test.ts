@@ -8,6 +8,7 @@ import {
   FORMA_AMPLIFICADOR_POR_DEFECTO,
   FORMA_FUENTE_POR_DEFECTO,
 } from './forma.ts';
+import { CATALOGO } from './catalogo.ts';
 
 test('formaDeParlante: devuelve la forma explícita cuando existe', () => {
   assert.equal(formaDeParlante({ forma: 'columna' }), 'columna');
@@ -32,4 +33,43 @@ test('formaDeFuente: devuelve la forma explícita cuando existe', () => {
 
 test('formaDeFuente: cae a la forma por defecto de la categoría cuando falta', () => {
   assert.equal(formaDeFuente({}), FORMA_FUENTE_POR_DEFECTO);
+});
+
+/**
+ * La forma de cada parlante sale de su `tipo`, que ya está curado desde la
+ * ficha del fabricante: «floorstander/columna de piso» → columna; «monitor»
+ * (estantería) → atril. Si el tipo no lo dice (un híbrido electrostático, una
+ * caja compacta cargada por trompa, un arquetipo sin forma), la ficha queda
+ * SIN forma — la sala 3D le pregunta a la persona cómo dibujarlo, nunca se
+ * supone. Un parlante nuevo cuyo tipo diga una cosa sin la `forma` que le
+ * corresponde hace fallar esta prueba.
+ *
+ * Excepción: dos parlantes cuyo tipo no lo dice, que el dueño confirmó que
+ * van en el piso (2026-12-27); la ficha lo deja escrito junto al campo.
+ */
+const FORMA_CONFIRMADA_POR_EL_DUENO: Readonly<Record<string, 'columna'>> = {
+  'klipsch-heresy-iv': 'columna',
+  'martin-logan-electromotion-esl-x': 'columna',
+};
+
+test('catálogo: la forma de cada parlante coincide con su tipo curado, en los dos idiomas', () => {
+  for (const p of CATALOGO.parlantes) {
+    const confirmada = FORMA_CONFIRMADA_POR_EL_DUENO[p.id];
+    if (confirmada) {
+      assert.equal(p.forma, confirmada, p.id);
+      continue;
+    }
+    const esperada = /floorstand/i.test(p.tipo.en) ? 'columna' : /\bmonitor\b/i.test(p.tipo.en) ? 'atril' : undefined;
+    assert.equal(p.forma, esperada, `${p.id}: tipo «${p.tipo.en}» → forma ${esperada ?? 'sin dato'}`);
+    if (esperada === 'columna') assert.match(p.tipo.es, /columna/i, `${p.id}: el tipo en español no dice columna`);
+    if (esperada === 'atril') assert.match(p.tipo.es, /monitor/i, `${p.id}: el tipo en español no dice monitor`);
+  }
+});
+
+test('catálogo: hay parlantes de las dos formas y unos pocos sin dato (la persona elige)', () => {
+  const conteo = { atril: 0, columna: 0, sinDato: 0 };
+  for (const p of CATALOGO.parlantes) conteo[p.forma ?? 'sinDato'] += 1;
+  assert.ok(conteo.columna >= 10, JSON.stringify(conteo));
+  assert.ok(conteo.atril >= 25, JSON.stringify(conteo));
+  assert.ok(conteo.sinDato <= 5, JSON.stringify(conteo));
 });

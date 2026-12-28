@@ -14,6 +14,8 @@ import {
   piezasDeMuro,
   lineasReflexion,
   estadoReflexion,
+  MARGEN_SUBWOOFER_M,
+  colorMapaGraves,
 } from './geometriaSala3d.ts';
 import { evaluarFiltroPeine, FILTRO_PEINE_ALPHA_REFLECTANTE_MAX } from '../../../../packages/engine/src/colocacion.ts';
 import { calcularDisposicionManual } from '../../../../packages/engine/src/sala.ts';
@@ -328,6 +330,41 @@ test('el ventanal de muro a muro cubre el muro entero; el televisor va en el de 
   assert.deepEqual(piezasDeMuro(fondo, SALA, v.limites).map((p) => p.tipo), ['cuadro']);
 });
 
+test('sala 3D: cada muro dibuja lo que lo cubre y, encima, sus elementos sueltos, cada uno con su id', () => {
+  const elementos = [
+    { id: 'e1', muro: 'derecho' as const, tipo: 'cuadro' as const, posM: 2, alturaM: 1.5 },
+    { id: 'e2', muro: 'frontal' as const, tipo: 'televisor' as const, posM: 1.8, alturaM: 1.15 },
+    { id: 'e3', muro: 'frontal' as const, tipo: 'puerta' as const, posM: 3, alturaM: 1.025 },
+  ];
+  const v = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, elementos }, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
+  const der = v.muros.find((m) => m.nombre === 'derecho')!;
+  assert.deepEqual(
+    der.piezas.map((p) => [p.tipo, p.id]),
+    [
+      ['vidrioCompleto', undefined],
+      ['cuadro', 'e1'],
+    ]
+  );
+  const frontal = v.muros.find((m) => m.nombre === 'frontal')!;
+  assert.deepEqual(
+    frontal.piezas.map((p) => p.id),
+    ['e2', 'e3']
+  );
+  assert.ok(dentro(frontal.piezas, SALA.anchoM, SALA.altoM));
+  // Un valor viejo que no cubre el muro (sólo en la vista simple) no se dibuja dos veces.
+  const viejo = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, elementoMuroFrontal: 'ventana', elementos }, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
+  assert.deepEqual(
+    viejo.muros.find((m) => m.nombre === 'frontal')!.piezas.map((p) => p.id),
+    ['e2', 'e3']
+  );
+  // Sin la lista (la vista simple, «Mover en 3D»): un valor por muro, como siempre.
+  const simple = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, elementoMuroFrontal: 'ventana' }, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
+  assert.deepEqual(
+    simple.muros.find((m) => m.nombre === 'frontal')!.piezas.map((p) => p.tipo),
+    ['ventana']
+  );
+});
+
 test('con la sala abierta a un lado, la ventana se centra en la sala y no en la zona abierta', () => {
   const v = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, abiertaHacia: 'izquierda', tamanoAperturaM: 2, elementoMuroFrontal: 'ventana' }, PARLANTE_AUSENTE, PARLANTE_AUSENTE, SIN_EQUIPOS);
   const frontal = v.muros.find((m) => m.nombre === 'frontal')!;
@@ -398,4 +435,69 @@ test("estadoReflexion: el aviso del motor es fuerte; sin aviso, absorbida si la 
   assert.equal(estadoReflexion({ ...base, coeficienteAbsorcion: 0.1, severidad: "warn" }), "fuerte");
   assert.equal(estadoReflexion({ ...base, coeficienteAbsorcion: FILTRO_PEINE_ALPHA_REFLECTANTE_MAX, severidad: "ok" }), "absorbida");
   assert.equal(estadoReflexion({ ...base, primerNuloHz: 150, coeficienteAbsorcion: 0.1, severidad: "ok" }), "fueraDeRango");
+});
+
+// ---- subwoofer: sólo dibujo (fuera del catálogo; sin regla de graves todavía) ----
+
+const PARLANTE_PRESENTE = { presente: true, forma: FORMA_PARLANTE_POR_DEFECTO };
+const cercaP = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9;
+// Como en la maqueta: junto al muro de los parlantes, cerca del lado derecho.
+const SUB_X = SALA.anchoM / 2 + 0.9 * (SALA.anchoM / 2 - 0.28);
+
+test('subwoofer: sin datos de subwoofer (la vista simple), no se dibuja ninguno', () => {
+  const v = construirDisposicionVisual(SALA, DISP, ESTADO_BASE, PARLANTE_PRESENTE, PARLANTE_PRESENTE, SIN_EQUIPOS);
+  assert.equal(v.subwoofers.sub1.visible, false);
+  assert.equal(v.subwoofers.sub2.visible, false);
+});
+
+test('subwoofer: con «Ninguno», la silueta de uno junto al muro de los parlantes; con uno, cae ahí mismo', () => {
+  const ninguno = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, subwoofers: 'ninguno' }, PARLANTE_PRESENTE, PARLANTE_PRESENTE, SIN_EQUIPOS);
+  assert.equal(ninguno.subwoofers.sub1.visible, true);
+  assert.equal(ninguno.subwoofers.sub1.presente, false);
+  assert.ok(cercaP(ninguno.subwoofers.sub1.posicion, { x: SUB_X, y: 0.33 }));
+  assert.equal(ninguno.subwoofers.sub1.anguloRad, 0, 'el frente mira hacia el fondo de la sala');
+  assert.equal(ninguno.subwoofers.sub2.visible, false);
+  const uno = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, subwoofers: 'uno' }, PARLANTE_PRESENTE, PARLANTE_PRESENTE, SIN_EQUIPOS);
+  assert.equal(uno.subwoofers.sub1.presente, true);
+  assert.ok(cercaP(uno.subwoofers.sub1.posicion, { x: SUB_X, y: 0.33 }));
+  assert.equal(uno.subwoofers.sub2.visible, false);
+  assert.equal(uno.subwoofers.tamano, 'chico');
+});
+
+test('subwoofer: dos «uno a cada lado» van en espejo junto al muro de los parlantes; en «esquinas opuestas», el segundo junto al fondo, mirando a la sala', () => {
+  const lados = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, subwoofers: 'dos', ubicacionSubwoofers: 'lados' }, PARLANTE_PRESENTE, PARLANTE_PRESENTE, SIN_EQUIPOS);
+  assert.equal(lados.subwoofers.sub2.visible, true);
+  assert.equal(lados.subwoofers.sub2.presente, true);
+  assert.ok(cercaP(lados.subwoofers.sub2.posicion, { x: SALA.anchoM - SUB_X, y: 0.33 }));
+  assert.equal(lados.subwoofers.sub2.anguloRad, 0);
+  const opuestos = construirDisposicionVisual(SALA, DISP, { ...ESTADO_BASE, subwoofers: 'dos', ubicacionSubwoofers: 'opuestos' }, PARLANTE_PRESENTE, PARLANTE_PRESENTE, SIN_EQUIPOS);
+  assert.ok(cercaP(opuestos.subwoofers.sub1.posicion, { x: SUB_X, y: 0.33 }));
+  assert.ok(cercaP(opuestos.subwoofers.sub2.posicion, { x: SALA.anchoM - SUB_X, y: SALA.largoM - 0.33 }));
+  assert.equal(opuestos.subwoofers.sub2.anguloRad, Math.PI);
+});
+
+test('subwoofer: la posición movida manda, recortada a su margen de pared; el tamaño pasa tal cual', () => {
+  const v = construirDisposicionVisual(
+    SALA,
+    DISP,
+    { ...ESTADO_BASE, subwoofers: 'dos', tamanoSubwoofer: 'grande', ubicacionSubwoofers: 'lados' },
+    PARLANTE_PRESENTE,
+    PARLANTE_PRESENTE,
+    SIN_EQUIPOS,
+    undefined,
+    undefined,
+    { sub1: { x: 9, y: 4.5 }, sub2: { x: 1, y: 2 } }
+  );
+  assert.ok(cercaP(v.subwoofers.sub1.posicion, { x: SALA.anchoM - MARGEN_SUBWOOFER_M, y: 4.5 }));
+  assert.equal(v.subwoofers.sub1.anguloRad, Math.PI, 'en el fondo de la sala mira hacia adelante');
+  assert.ok(cercaP(v.subwoofers.sub2.posicion, { x: 1, y: 2 }));
+  assert.equal(v.subwoofers.tamano, 'grande');
+});
+
+test('mapa de graves: naranja si hay más grave, azul si hay menos; la opacidad crece hasta ±5 dB (la maqueta)', () => {
+  assert.deepEqual(colorMapaGraves(5), [236, 84, 36, 245]);
+  assert.deepEqual(colorMapaGraves(9), [236, 84, 36, 245]);
+  assert.deepEqual(colorMapaGraves(-5), [40, 112, 214, 245]);
+  assert.deepEqual(colorMapaGraves(2.5), [236, 84, 36, 158]);
+  assert.deepEqual(colorMapaGraves(0), [40, 112, 214, 70]);
 });

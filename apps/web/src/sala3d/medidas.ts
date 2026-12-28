@@ -29,10 +29,11 @@ export interface FilaMedida {
   editable: Record<EjeMedida, boolean>;
 }
 
-const ORDEN: readonly ObjetoMovible[] = ['parlanteIzq', 'parlanteDer', 'asiento', 'rack', 'mesa'];
+const ORDEN: readonly ObjetoMovible[] = ['parlanteIzq', 'parlanteDer', 'asiento', 'rack', 'mesa', 'sub1', 'sub2'];
 
 /** Dónde está el objeto en la escena; `null` si no se dibuja (el rack con
- * los parlantes sobre el mueble, el comedor con la sala cerrada). */
+ * los parlantes sobre el mueble, el comedor con la sala cerrada) o si es sólo
+ * la silueta de un subwoofer que no se eligió. */
 export function posicionDeObjeto(v: DisposicionVisualSala3d, objeto: ObjetoMovible): Punto | null {
   switch (objeto) {
     case 'parlanteIzq':
@@ -45,13 +46,18 @@ export function posicionDeObjeto(v: DisposicionVisualSala3d, objeto: ObjetoMovib
       return v.mueble.visible ? null : v.amplificador.posicion;
     case 'mesa':
       return v.mesa.visible ? v.mesa.posicion : null;
+    case 'sub1':
+    case 'sub2': {
+      const s = v.subwoofers[objeto];
+      return s.presente && s.visible ? s.posicion : null;
+    }
   }
 }
 
 function editableDe(objeto: ObjetoMovible, libre: boolean): Record<EjeMedida, boolean> {
   if (libre) return { izq: true, der: true, frente: true };
   if (objeto === 'parlanteIzq' || objeto === 'parlanteDer') return { izq: true, der: true, frente: true };
-  // Modo normal: el asiento sólo se mueve sobre el eje; rack y comedor, quietos.
+  // Modo normal: el asiento sólo se mueve sobre el eje; rack, comedor y subwoofers, quietos.
   if (objeto === 'asiento') return { izq: false, der: false, frente: true };
   return { izq: false, der: false, frente: false };
 }

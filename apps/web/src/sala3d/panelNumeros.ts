@@ -10,7 +10,7 @@
 import type { Idioma } from '../../../../packages/data/src/idioma.ts';
 import type { Sala, DisposicionSala } from '../../../../packages/engine/src/sala.ts';
 import type { Materiales } from '../../../../packages/engine/src/reverberacion.ts';
-import { evaluarAnguloEscucha } from '../../../../packages/engine/src/colocacion.ts';
+import { evaluarAnguloEscucha, evaluarAsientoMuroTrasero } from '../../../../packages/engine/src/colocacion.ts';
 import type { NivelUI } from '../estado.ts';
 import { num, numConSigno } from '../formato/numeros.ts';
 import { textosDe } from '../idioma/idioma.ts';
@@ -77,6 +77,8 @@ export function modeloSeccionNumeros(x: EntradaNumeros, idioma: Idioma): string 
   cifras += fila(n.cifraAngulo, n.etiquetaAngulo({ grados: num(angulo, 0, idioma) }));
   cifras += fila(n.cifraSeparacion, metros(Math.hypot(d.parlanteDer.x - d.parlanteIzq.x, d.parlanteDer.y - d.parlanteIzq.y)));
   cifras += fila(n.cifraMuroDetras, n.izqDer({ izq: num(d.parlanteIzq.y, 2, idioma), der: num(d.parlanteDer.y, 2, idioma) }));
+  const muro = s ? s.resMuroTrasero : evaluarAsientoMuroTrasero(x.sala, d.puntoDulce.y, x.materiales.muroPosterior);
+  cifras += fila(n.cifraAsientoMuro, muro.codigo === 'sin-muro-trasero' ? n.cifraSinMuro : metros(muro.distanciaM));
 
   const { resReverb, resModos } = a ?? analizarSala(x.sala, x.materiales);
   cifras += fila(n.cifraSuperficie, `${num(resReverb.superficiePisoM2, 1, idioma)} m²`);

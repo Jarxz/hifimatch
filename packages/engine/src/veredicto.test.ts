@@ -17,6 +17,7 @@ const BASE: EntradaVeredicto = {
   filtroPeine: 'ok',
   asimetria: 'ok',
   anguloEscucha: 'ok',
+  asientoMuroTrasero: 'ok',
 };
 
 test('todo "ok"/"sin-datos" (estado real de hoy) → los 3 grupos "ok", general "ok"', () => {
@@ -87,6 +88,12 @@ test('sala: cada una de las 4 reglas nuevas (acoplamientoModal, filtroPeine, asi
   assert.equal(calcularVeredicto({ ...BASE, filtroPeine: 'warn' }).sala, 'warn');
   assert.equal(calcularVeredicto({ ...BASE, asimetria: 'warn' }).sala, 'warn');
   assert.equal(calcularVeredicto({ ...BASE, anguloEscucha: 'warn' }).sala, 'warn');
+});
+
+test('sala: el asiento cerca del muro de atrás alcanza solo para "warn", y nunca sube a "alert"', () => {
+  const v = calcularVeredicto({ ...BASE, asientoMuroTrasero: 'warn' });
+  assert.equal(v.sala, 'warn');
+  assert.equal(v.general, 'warn');
 });
 
 test('sala: las 6 entradas en "ok" (todas las reglas de sala, incluida reverberacion en su "sin-datos" real) dan "sala" = "ok"', () => {

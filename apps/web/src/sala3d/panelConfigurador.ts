@@ -30,14 +30,14 @@ import { NIVEL_MOTOR } from '../vista/analisis.ts';
 import { tituloYSubtextoVeredicto } from '../vista/resultado.ts';
 import type { EtiquetaResultado } from '../vista/resultadosBusqueda.ts';
 import type { CategoriaEquipo, EstadoConfigurador } from './estadoConfigurador.ts';
-import { LIMITES, OPCIONES, ORDEN_EQUIPOS } from './estadoConfigurador.ts';
+import { LIMITES, OPCIONES, ORDEN_EQUIPOS, formaParlanteEfectiva } from './estadoConfigurador.ts';
 import type { CruceEjes } from './geometriaSala3d.ts';
 import { botonera, escapar } from './panelComun.ts';
 
-export type Seccion = CategoriaEquipo | 'sala' | 'muros' | 'medidas' | 'sonido' | 'numeros';
-/** Las secciones, en el orden de la maqueta. El subwoofer entra después
- * (etapa 3 del plan). */
-export const SECCIONES: readonly Seccion[] = ['spk', 'amp', 'dac', 'streamer', 'sala', 'muros', 'medidas', 'sonido', 'numeros'];
+export type Seccion = CategoriaEquipo | 'sub' | 'sala' | 'muros' | 'medidas' | 'sonido' | 'numeros';
+/** Las secciones, en el orden de la maqueta. El subwoofer no es una
+ * categoría de equipo: va fuera del catálogo y sin buscador. */
+export const SECCIONES: readonly Seccion[] = ['spk', 'amp', 'dac', 'streamer', 'sub', 'sala', 'muros', 'medidas', 'sonido', 'numeros'];
 
 export type EquipoElegido = ParlanteCat | AmplificadorCat | FuenteCat;
 
@@ -65,6 +65,7 @@ export function resolverEquipo(categoria: CategoriaEquipo, id: string): EquipoEl
 }
 
 export function seccionCompleta(e: EstadoConfigurador, s: Seccion): boolean {
+  if (s === 'sub') return e.subwoofers !== 'ninguno';
   return esSeccionEquipo(s) && e[s] !== null;
 }
 
@@ -76,6 +77,7 @@ function nombreSeccion(s: Seccion, idioma: Idioma): string {
     amp: t.config.amplificador,
     dac: t.config.dac,
     streamer: t.config.streamer,
+    sub: n.seccionSub,
     sala: n.seccionSala,
     muros: n.seccionMuros,
     medidas: n.seccionMedidas,
@@ -210,7 +212,17 @@ function deslizador(campo: CampoDeslizador, rotulo: string, valor: number, idiom
   );
 }
 
-export type CampoBotones = 'abiertaHacia' | 'apoyoParlantes' | 'giroParlantes' | 'asiento' | 'lvl' | 'genero';
+export type CampoBotones =
+  | 'abiertaHacia'
+  | 'apoyoParlantes'
+  | 'formaParlante'
+  | 'giroParlantes'
+  | 'asiento'
+  | 'lvl'
+  | 'genero'
+  | 'subwoofers'
+  | 'tamanoSubwoofer'
+  | 'ubicacionSubwoofers';
 
 function grupo<T extends string>(campo: CampoBotones, rotulo: string, opciones: readonly T[], actual: T, texto: (v: T) => string, aria?: (v: T) => string, clase = ''): string {
   return botonera(
@@ -221,12 +233,28 @@ function grupo<T extends string>(campo: CampoBotones, rotulo: string, opciones: 
   );
 }
 
+/** `spk`, el parlante elegido: si su ficha no dice si es de estante o de
+ * columna, se pregunta (`formaParlante`, sólo dibujo); uno de columna va en
+ * el piso, así que no se ofrecen atriles ni mueble. */
+function apoyoYForma(e: EstadoConfigurador, spk: Pick<ParlanteCat, 'forma'> | null, idioma: Idioma): string {
+  const s = textosDe(idioma).sala3d;
+  const preguntar = spk !== null && spk.forma === undefined;
+  const tipo = preguntar
+    ? grupo('formaParlante', s.formaParlante, OPCIONES.formaParlante, e.formaParlante, (v) => s.formaParlanteOpciones[v], undefined, 'dos') + `<p class="note">${s.notaFormaParlante}</p>`
+    : '';
+  const apoyo =
+    formaParlanteEfectiva(spk, e) === 'columna'
+      ? `<p class="note">${s.apoyoColumna}</p>`
+      : grupo('apoyoParlantes', s.apoyo, OPCIONES.apoyoParlantes, e.apoyoParlantes, (v) => s.apoyoOpciones[v], undefined, 'dos');
+  return tipo + apoyo;
+}
+
 /** Mi sala (sala3d-especificacion.md, «Sala»): medidas, apertura, apoyo y
  * giro de los parlantes, asiento, volumen y tipo de música. Los materiales de
  * muros, piso y cielo, y lo que hay en cada muro, van en «Muros». `cruce`:
  * dónde se cruzan los ejes de los parlantes en la disposición de ahora (el
  * texto con id `cruce-ejes` se actualiza solo durante un arrastre). */
-export function modeloSeccionSala(e: EstadoConfigurador, libre: boolean, idioma: Idioma, cruce: CruceEjes): string {
+export function modeloSeccionSala(e: EstadoConfigurador, libre: boolean, idioma: Idioma, cruce: CruceEjes, spk: Pick<ParlanteCat, 'forma'> | null = null): string {
   const t = textosDe(idioma);
   const s = t.sala3d;
   const c = t.config;
@@ -244,7 +272,7 @@ export function modeloSeccionSala(e: EstadoConfigurador, libre: boolean, idioma:
     deslizador('H', s.alto, e.H, idioma) +
     grupo('abiertaHacia', s.abiertaHacia, OPCIONES.abiertaHacia, e.abiertaHacia, (v) => s.abierta[v], (v) => s.abiertaAria[v], 'cuatro') +
     abierta +
-    grupo('apoyoParlantes', s.apoyo, OPCIONES.apoyoParlantes, e.apoyoParlantes, (v) => s.apoyoOpciones[v], undefined, 'dos') +
+    apoyoYForma(e, spk, idioma) +
     grupo('giroParlantes', s.giro, OPCIONES.giroParlantes, e.giroParlantes, (v) => s.giroOpciones[v], undefined, 'dos') +
     grados +
     `<p class="note" id="cruce-ejes">${textoCruce(cruce, idioma)}</p>` +
@@ -257,6 +285,24 @@ export function modeloSeccionSala(e: EstadoConfigurador, libre: boolean, idioma:
     `<p class="note">${libre ? s.notaMoverLibre : s.notaMover}</p>` +
     `<p class="note">${s.notaGestos}</p>`
   );
+}
+
+/**
+ * Subwoofer (sala3d-especificacion.md: «uno o dos; con dos, uno a cada lado o
+ * en esquinas opuestas»): cuántos, de qué tamaño y, con dos, dónde van. Sin
+ * buscador ni nombre de modelo: el catálogo y la búsqueda en internet no
+ * tienen subwoofers, y el motor todavía no calcula graves (se dice en
+ * pantalla).
+ */
+export function modeloSeccionSub(e: EstadoConfigurador, idioma: Idioma): string {
+  const s = textosDe(idioma).sala3d;
+  const tamano = e.subwoofers !== 'ninguno' ? grupo('tamanoSubwoofer', s.subTamano, OPCIONES.tamanoSubwoofer, e.tamanoSubwoofer, (v) => s.subTamanoOpciones[v], undefined, 'dos') : '';
+  const ubicacion =
+    e.subwoofers === 'dos'
+      ? grupo('ubicacionSubwoofers', s.subUbicacion, OPCIONES.ubicacionSubwoofers, e.ubicacionSubwoofers, (v) => s.subUbicacionOpciones[v], undefined, 'dos') +
+        `<p class="note">${s.notaSubUbicacion}</p>`
+      : '';
+  return grupo('subwoofers', s.subCantidad, OPCIONES.subwoofers, e.subwoofers, (v) => s.subCantidadOpciones[v]) + tamano + ubicacion + `<p class="note">${s.notaSub}</p>`;
 }
 
 export interface Frase {

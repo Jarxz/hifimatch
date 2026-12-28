@@ -63,6 +63,7 @@ export const PARLANTES_GENERICOS: readonly ParlanteCat[] = [
     potenciaRecMinW: 25,
     potenciaRecMaxW: 150,
     maxSplDb: 108,
+    forma: 'atril',
     chipsExtra: [],
     fuentes: FUENTES_GENERICAS,
     pendiente: {
@@ -88,6 +89,7 @@ export const PARLANTES_GENERICOS: readonly ParlanteCat[] = [
     potenciaRecMinW: 40,
     potenciaRecMaxW: 200,
     maxSplDb: 111,
+    forma: 'columna',
     chipsExtra: [],
     fuentes: FUENTES_GENERICAS,
     pendiente: {
@@ -223,6 +225,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 30,
       potenciaRecMaxW: 120,
       maxSplDb: null,
+      forma: 'atril',
       chipsExtra: [],
       fuentes: ['Bowers & Wilkins (ficha oficial)'],
     },
@@ -258,6 +261,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: null,
       potenciaRecMaxW: null,
       maxSplDb: null,
+      forma: 'atril',
       chipsExtra: [{ es: '3 vías, 40 Hz–25 kHz', en: '3-way, 40 Hz–25 kHz' }],
       fuentes: ['audio-heritage.jp (archivo de catálogo)', 'audio-database.com (misma familia de archivo)'],
       pendiente: {
@@ -291,6 +295,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 70,
       potenciaRecMaxW: null,
       maxSplDb: null,
+      forma: 'atril',
       chipsExtra: [],
       fuentes: ['Dynaudio (ficha oficial)', 'HiFi Critic (M. Colloms, medición de impedancia)'],
       pendiente: {
@@ -327,6 +332,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 30,
       potenciaRecMaxW: 120,
       maxSplDb: null,
+      forma: 'atril',
       chipsExtra: [],
       fuentes: ['ELAC (ficha oficial)', 'Audio Science Review (ASR, reseña de amirm)'],
       pendiente: {
@@ -366,6 +372,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 40,
       potenciaRecMaxW: 300,
       maxSplDb: null,
+      forma: 'columna',
       chipsExtra: [],
       fuentes: ['Focal (ficha oficial, focal.com/products/sopra-n2)', 'SoundStage Network — NRC Measurements: Focal Sopra N°2 Loudspeakers'],
       pendiente: {
@@ -402,6 +409,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 40,
       potenciaRecMaxW: 250,
       maxSplDb: null,
+      forma: 'columna',
       chipsExtra: [{ es: '47 Hz–30 kHz', en: '47 Hz–30 kHz' }],
       fuentes: ['Focal (ficha oficial)'],
       pendiente: {
@@ -438,6 +446,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 40,
       potenciaRecMaxW: 100,
       maxSplDb: 106,
+      forma: 'atril',
       chipsExtra: [],
       fuentes: ['KEF (ficha oficial)', 'Stereophile (mediciones J. Atkinson)', "Erin's Audio Corner"],
     },
@@ -471,6 +480,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: null,
       potenciaRecMaxW: 100,
       maxSplDb: null,
+      forma: 'atril',
       chipsExtra: [{ es: '44 Hz–25 kHz', en: '44 Hz–25 kHz' }],
       fuentes: ['Klipsch (ficha oficial)', "Erin's Audio Corner"],
       pendiente: {
@@ -504,6 +514,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 40,
       potenciaRecMaxW: 100,
       maxSplDb: 104,
+      forma: 'atril',
       chipsExtra: [{ es: '47 Hz–35 kHz', en: '47 Hz–35 kHz' }],
       fuentes: ['Monitor Audio (ficha oficial)', "Erin's Audio Corner", 'Hi-Fi News (lab report, P. Miller)'],
       pendiente: {
@@ -537,6 +548,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 25,
       potenciaRecMaxW: 75,
       maxSplDb: null,
+      forma: 'atril',
       chipsExtra: [],
       fuentes: ['Q Acoustics (ficha oficial)'],
     },
@@ -569,6 +581,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 50,
       potenciaRecMaxW: 150,
       maxSplDb: null,
+      forma: 'atril',
       chipsExtra: [],
       fuentes: ['Revel (ficha oficial)', 'Stereophile (mediciones J. Atkinson)'],
       pendiente: {
@@ -602,6 +615,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 30,
       potenciaRecMaxW: 150,
       maxSplDb: null,
+      forma: 'atril',
       chipsExtra: [{ es: '55 Hz–24 kHz', en: '55 Hz–24 kHz' }],
       fuentes: ['Sonus Faber (ficha oficial)', "Erin's Audio Corner"],
       pendiente: {
@@ -635,6 +649,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 20,
       potenciaRecMaxW: 100,
       maxSplDb: 96,
+      forma: 'atril',
       chipsExtra: [],
       fuentes: ['Wharfedale (ficha oficial)'],
       pendiente: {
@@ -674,6 +689,7 @@ export const CATALOGO: Catalogo = {
       potenciaRecMinW: 25,
       potenciaRecMaxW: 200,
       maxSplDb: 110,
+      forma: 'atril',
       chipsExtra: [{ es: '40 Hz–20 kHz', en: '40 Hz–20 kHz' }],
       fuentes: ['Wharfedale (ficha oficial)', 'Stereophile (mediciones J. Atkinson)'],
       pendiente: {
@@ -710,6 +726,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 30,
     potenciaRecMaxW: 200,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: '46 Hz–28 kHz', en: '46 Hz–28 kHz' }],
     fuentes: ['Bowers & Wilkins (ficha oficial)', 'Hi-Fi News (lab report)'],
   },
@@ -742,6 +759,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 30,
     potenciaRecMaxW: 120,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '45 Hz–33 kHz', en: '45 Hz–33 kHz' }],
     fuentes: ['Bowers & Wilkins (ficha oficial)', 'Stereophile (medición, J. Atkinson)'],
   },
@@ -774,6 +792,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '39 Hz–23 kHz, capacidad IEC 180 W', en: '39 Hz–23 kHz, 180 W IEC handling' }],
     fuentes: ['Dynaudio (ficha oficial)'],
     pendiente: {
@@ -810,6 +829,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '40 Hz–23 kHz, capacidad IEC 180 W', en: '40 Hz–23 kHz, 180 W IEC handling' }],
     fuentes: ['Dynaudio (ficha oficial)'],
     pendiente: {
@@ -846,6 +866,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 30,
     potenciaRecMaxW: 150,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '46 Hz–30 kHz', en: '46 Hz–30 kHz' }],
     fuentes: ['ELAC (ficha oficial)', 'Stereophile (medición)'],
   },
@@ -878,6 +899,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 40,
     potenciaRecMaxW: 140,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '46 Hz–35 kHz', en: '46 Hz–35 kHz' }],
     fuentes: ['ELAC (ficha oficial)'],
     pendiente: {
@@ -914,6 +936,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 25,
     potenciaRecMaxW: 150,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '42 Hz–30 kHz (−6 dB)', en: '42 Hz–30 kHz (−6dB)' }],
     fuentes: ['JBL (ficha oficial)', 'Hi-Fi News (lab report)'],
   },
@@ -946,6 +969,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 25,
     potenciaRecMaxW: 200,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '40 Hz–40 kHz (−6 dB)', en: '40 Hz–40 kHz (−6dB)' }],
     fuentes: ['JBL (ficha oficial)'],
     pendiente: {
@@ -982,6 +1006,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 20,
     potenciaRecMaxW: 200,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: '44 Hz–40 kHz', en: '44 Hz–40 kHz' }],
     fuentes: ['JBL (ficha oficial)', 'Stereophile (medición)'],
   },
@@ -1014,6 +1039,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 15,
     potenciaRecMaxW: 120,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '63 Hz–28 kHz', en: '63 Hz–28 kHz' }],
     fuentes: ['KEF (ficha oficial)'],
   },
@@ -1046,6 +1072,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 15,
     potenciaRecMaxW: 180,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '3 vías, tecnología MAT en el tweeter', en: '3-way, MAT technology in the tweeter' }],
     fuentes: ['KEF (ficha oficial)', 'Hi-Fi News (lab report)'],
   },
@@ -1078,6 +1105,8 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: 100,
     maxSplDb: 116,
+    // El tipo no lo dice: va en el piso, no en atril ni mueble (lo confirmó el dueño, 2026-12-27).
+    forma: 'columna',
     chipsExtra: [{ es: '48 Hz–20 kHz, potencia continua/pico 100 W/400 W', en: '48 Hz–20 kHz, 100 W/400 W continuous/peak handling' }],
     fuentes: ['Klipsch (ficha oficial)', 'Hi-Fi News (lab report)'],
     pendiente: {
@@ -1115,6 +1144,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: 150,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: '35 Hz–25 kHz', en: '35 Hz–25 kHz' }],
     fuentes: ['Klipsch (ficha oficial)', "Erin's Audio Corner", 'Audioholics (medición, sobre el RP-8000F original)'],
     pendiente: {
@@ -1151,6 +1181,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 30,
     potenciaRecMaxW: 100,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '52 Hz–25 kHz (campo libre)', en: '52 Hz–25 kHz (free-field)' }],
     fuentes: ['Monitor Audio (ficha oficial)'],
   },
@@ -1183,6 +1214,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 130,
     potenciaRecMaxW: 500,
     maxSplDb: 119,
+    forma: 'atril',
     chipsExtra: [{ es: '32 Hz–60 kHz en sala (−6 dB)', en: '32 Hz–60 kHz in-room (−6dB)' }],
     fuentes: ['Monitor Audio (ficha oficial)'],
     pendiente: {
@@ -1219,6 +1251,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 30,
     potenciaRecMaxW: 200,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '42 Hz–40 kHz', en: '42 Hz–40 kHz' }],
     fuentes: ['Sonus Faber (ficha oficial)'],
     pendiente: {
@@ -1255,6 +1288,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 50,
     potenciaRecMaxW: 320,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: '35 Hz–40 kHz', en: '35 Hz–40 kHz' }],
     fuentes: ['Sonus Faber (ficha oficial)', 'Stereophile (medición)', 'SoundStage Network (medición NRC)'],
   },
@@ -1287,6 +1321,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 25,
     potenciaRecMaxW: 120,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '3 vías', en: '3-way' }],
     fuentes: ['Wharfedale (ficha oficial)'],
   },
@@ -1319,6 +1354,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '60 Hz–35 kHz, entrada nominal/máxima 60 W/150 W', en: '60 Hz–35 kHz, 60 W/150 W nominal/maximum input' }],
     fuentes: ['Yamaha (ficha oficial)'],
     pendiente: {
@@ -1355,6 +1391,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '45 Hz–23 kHz, entrada nominal/máxima 70 W/140 W', en: '45 Hz–23 kHz, 70 W/140 W nominal/maximum input' }],
     fuentes: ['Yamaha (ficha oficial)'],
     pendiente: {
@@ -1391,6 +1428,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: '45 Hz–50 kHz (−10 dB), entrada nominal/máxima 40 W/160 W', en: '45 Hz–50 kHz (−10dB), 40 W/160 W nominal/maximum input' }],
     fuentes: ['Yamaha (ficha oficial)'],
     pendiente: {
@@ -1427,6 +1465,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 50,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: '35 Hz–30 kHz, medio de 17 cm acoplado directo', en: '35 Hz–30 kHz, directly-coupled 17 cm midrange' }],
     fuentes: ['Wilson Benesch (ficha oficial, reproducida por distribuidores)'],
     pendiente: {
@@ -1463,6 +1502,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 15,
     potenciaRecMaxW: 130,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '90 dB en sala (cifra de marketing)', en: '90 dB in-room (marketing figure)' }],
     fuentes: ['Paradigm (ficha oficial, paradigm.com)'],
     pendiente: {
@@ -1499,6 +1539,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 10,
     potenciaRecMaxW: 90,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [],
     fuentes: ['PSB Speakers (ficha oficial, psbspeakers.com)'],
   },
@@ -1525,6 +1566,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: 'tweeter AMT', en: 'AMT tweeter' }],
     fuentes: ['Audiovector (ficha oficial, audiovector.com)', 'Hi-Fi+ (reseña técnica)'],
     pendiente: {
@@ -1558,6 +1600,8 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 20,
     potenciaRecMaxW: 400,
     maxSplDb: null,
+    // El tipo no lo dice: va en el piso, no en atril ni mueble (lo confirmó el dueño, 2026-12-27).
+    forma: 'columna',
     chipsExtra: [
       { es: 'panel electrostático (medios/agudos)', en: 'electrostatic panel (mid/high)' },
       { es: 'mín. medido (HT Labs): 2,03 Ω a 17,2 kHz', en: 'measured min. (HT Labs): 2.03 Ω at 17.2 kHz' },
@@ -1594,6 +1638,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 50,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: 'mín. 2,23 Ω a 121 Hz (ficha oficial)', en: 'min. 2.23 Ω at 121 Hz (official spec sheet)' }],
     fuentes: ['Wilson Audio (ficha oficial, wilsonaudio.com)'],
     pendiente: {
@@ -1627,6 +1672,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 15,
     potenciaRecMaxW: 150,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '92 dB en sala (cifra de marketing)', en: '92 dB in-room (marketing figure)' }],
     fuentes: ['Paradigm (ficha oficial, paradigm.com)', "Erin's Audio Corner (medición independiente, sin cifra numérica de impedancia mínima)"],
     pendiente: {
@@ -1660,6 +1706,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 15,
     potenciaRecMaxW: 150,
     maxSplDb: null,
+    forma: 'atril',
     chipsExtra: [{ es: '88 dB en sala (cifra de marketing)', en: '88 dB in-room (marketing figure)' }],
     fuentes: ['PSB Speakers (ficha oficial, psbspeakers.com)'],
   },
@@ -1689,6 +1736,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 50,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: 'tweeter de cinta plana propio', en: 'proprietary planar ribbon tweeter' }],
     fuentes: ['Børresen (ficha oficial, distribuida por Highend Chile)'],
     pendiente: {
@@ -1719,6 +1767,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: 50,
     potenciaRecMaxW: 300,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: 'gabinete de aluminio mecanizado', en: 'machined-aluminum enclosure' }],
     fuentes: ['Magico (ficha oficial, magicoaudio.com)'],
     pendiente: {
@@ -1749,6 +1798,7 @@ export const CATALOGO: Catalogo = {
     potenciaRecMinW: null,
     potenciaRecMaxW: null,
     maxSplDb: null,
+    forma: 'columna',
     chipsExtra: [{ es: 'mín. 3,7 Ω a 800 Hz y 3,2 Ω a 100 Hz (dos zonas)', en: 'min. 3.7 Ω at 800 Hz and 3.2 Ω at 100 Hz (two bands)' }],
     fuentes: ['Magnat (ficha oficial/manual de usuario)'],
     pendiente: {

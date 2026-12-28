@@ -12,6 +12,7 @@ import {
   textoMedida,
   fraseResultado,
   resolverEquipo,
+  modeloSeccionSub,
 } from './panelConfigurador.ts';
 import type { CruceEjes } from './geometriaSala3d.ts';
 import { estadoPorDefecto, conCambios, salaDe, disposicionDe } from './estadoConfigurador.ts';
@@ -20,7 +21,7 @@ import { evaluarPotencia } from '../../../../packages/engine/src/potencia.ts';
 import { evaluarCarga } from '../../../../packages/engine/src/carga.ts';
 import { evaluarAmortiguamiento } from '../../../../packages/engine/src/amortiguamiento.ts';
 import { calcularVeredicto } from '../../../../packages/engine/src/veredicto.ts';
-import { construirFuenteWeb } from '../../../../packages/buscador/src/buscador.ts';
+import { construirFuenteWeb, construirParlanteWeb } from '../../../../packages/buscador/src/buscador.ts';
 import { parlanteDelCatalogo, amplificadorDelCatalogo } from '../datos/adaptadores.ts';
 import { registrarEquipo } from '../datos/registroEquipos.ts';
 import { tituloYSubtextoVeredicto } from '../vista/resultado.ts';
@@ -33,8 +34,8 @@ const amp = CATALOGO.amplificadores.find((a) => !a.id.startsWith('generico-'))!;
 
 const EN_EL_ASIENTO: CruceEjes = { tipo: 'enElAsiento', distanciaM: 0 };
 
-test('las secciones van en el orden de la maqueta (el subwoofer llega después)', () => {
-  assert.deepEqual(SECCIONES, ['spk', 'amp', 'dac', 'streamer', 'sala', 'muros', 'medidas', 'sonido', 'numeros']);
+test('las secciones van en el orden de la maqueta, con el subwoofer después del streamer', () => {
+  assert.deepEqual(SECCIONES, ['spk', 'amp', 'dac', 'streamer', 'sub', 'sala', 'muros', 'medidas', 'sonido', 'numeros']);
 });
 
 test('una sección de equipo está completa cuando hay equipo; las de la sala nunca llevan la marca', () => {
@@ -42,6 +43,36 @@ test('una sección de equipo está completa cuando hay equipo; las de la sala nu
   assert.equal(seccionCompleta(e, 'spk'), true);
   assert.equal(seccionCompleta(e, 'amp'), false);
   for (const s of ['sala', 'muros', 'medidas', 'sonido', 'numeros'] as const) assert.equal(seccionCompleta(e, s), false);
+});
+
+test('la sección Subwoofer lleva la marca con uno o dos', () => {
+  assert.equal(seccionCompleta(estadoPorDefecto(), 'sub'), false);
+  assert.equal(seccionCompleta(conCambios(estadoPorDefecto(), { subwoofers: 'uno' }), 'sub'), true);
+  assert.equal(seccionCompleta(conCambios(estadoPorDefecto(), { subwoofers: 'dos' }), 'sub'), true);
+  assert.match(modeloChips(conCambios(estadoPorDefecto(), { subwoofers: 'uno' }), 'spk', 'es'), /class="chip on" data-seccion="sub" aria-pressed="false">Subwoofer</);
+});
+
+test('Subwoofer: Ninguno, Uno o Dos iguales; con uno, el tamaño; con dos, también dónde van; y dice que por ahora sólo se dibuja', () => {
+  const ninguno = modeloSeccionSub(estadoPorDefecto(), 'es');
+  assert.equal((ninguno.match(/data-campo="subwoofers"/g) ?? []).length, 3);
+  assert.match(ninguno, /data-campo="subwoofers" data-valor="ninguno" aria-pressed="true">Ninguno</);
+  assert.match(ninguno, /data-valor="dos" aria-pressed="false">Dos iguales</);
+  assert.doesNotMatch(ninguno, /data-campo="tamanoSubwoofer"|data-campo="ubicacionSubwoofers"/);
+  assert.ok(ninguno.includes(es.sala3d.notaSub));
+  const uno = modeloSeccionSub(conCambios(estadoPorDefecto(), { subwoofers: 'uno' }), 'es');
+  assert.match(uno, /data-campo="tamanoSubwoofer" data-valor="chico" aria-pressed="true">Compacto</);
+  assert.match(uno, /data-valor="grande" aria-pressed="false">Grande</);
+  assert.doesNotMatch(uno, /data-campo="ubicacionSubwoofers"/);
+  const dos = modeloSeccionSub(conCambios(estadoPorDefecto(), { subwoofers: 'dos' }), 'es');
+  assert.match(dos, /data-campo="ubicacionSubwoofers" data-valor="lados" aria-pressed="true">Uno a cada lado</);
+  assert.match(dos, /data-valor="opuestos" aria-pressed="false">Esquinas opuestas</);
+  assert.ok(dos.includes(es.sala3d.notaSubUbicacion));
+  const dosEn = modeloSeccionSub(conCambios(estadoPorDefecto(), { subwoofers: 'dos' }), 'en');
+  assert.match(dosEn, />One on each side</);
+  assert.match(dosEn, />Two, identical</);
+  assert.ok(dosEn.includes(en.sala3d.notaSub));
+  // Sólo dibujo: ni nombre de modelo ni buscador (la búsqueda no tiene subwoofers todavía).
+  assert.doesNotMatch(dos, /id="q"/);
 });
 
 test('los chips marcan la sección abierta con aria-pressed y la completa con la clase on', () => {
@@ -54,7 +85,8 @@ test('los chips marcan la sección abierta con aria-pressed y la completa con la
   assert.match(html, /data-seccion="medidas" aria-pressed="false">Medidas</);
   assert.match(html, /data-seccion="sonido" aria-pressed="false">Ver el sonido</);
   assert.match(html, /data-seccion="numeros" aria-pressed="false">Los números</);
-  assert.equal((html.match(/<button /g) ?? []).length, 9);
+  assert.match(html, /data-seccion="sub" aria-pressed="false">Subwoofer</);
+  assert.equal((html.match(/<button /g) ?? []).length, 10);
   assert.match(modeloChips(e, 'sala', 'en'), /data-seccion="sala" aria-pressed="true">My room</);
   assert.match(modeloChips(e, 'sonido', 'en'), /data-seccion="sonido" aria-pressed="true">See the sound</);
 });
@@ -142,6 +174,46 @@ test('Mi sala: deslizadores con sus límites y valor, y grupos de botones con el
   assert.ok(modeloSeccionSala(e, true, 'es', EN_EL_ASIENTO).includes(es.sala3d.notaMoverLibre));
 });
 
+test('Mi sala con un parlante de columna (lo dice su ficha): sin atriles ni mueble, y lo explica', () => {
+  const sopra = CATALOGO.parlantes.find((p) => p.id === 'focal-sopra-n2')!;
+  assert.equal(sopra.forma, 'columna');
+  const html = modeloSeccionSala(estadoPorDefecto(), false, 'es', EN_EL_ASIENTO, sopra);
+  assert.doesNotMatch(html, /data-campo="apoyoParlantes"/);
+  assert.doesNotMatch(html, /data-campo="formaParlante"/, 'la ficha ya lo dice: no se pregunta');
+  assert.ok(html.includes(`<p class="note">${es.sala3d.apoyoColumna}</p>`), html);
+  assert.ok(modeloSeccionSala(estadoPorDefecto(), false, 'en', EN_EL_ASIENTO, sopra).includes(en.sala3d.apoyoColumna));
+});
+
+test('Mi sala con un parlante de estante (lo dice su ficha): atriles o mueble, sin preguntar el tipo', () => {
+  const kef = CATALOGO.parlantes.find((p) => p.id === 'kef-ls50-meta')!;
+  assert.equal(kef.forma, 'atril');
+  const html = modeloSeccionSala(estadoPorDefecto(), false, 'es', EN_EL_ASIENTO, kef);
+  assert.match(html, /data-campo="apoyoParlantes" data-valor="mueble" aria-pressed="false">Sobre el mueble</);
+  assert.doesNotMatch(html, /data-campo="formaParlante"/);
+  assert.ok(!html.includes(es.sala3d.apoyoColumna));
+});
+
+test('Mi sala con un parlante cuya ficha no dice la forma (hallado en internet): pregunta el tipo; de columna, sin atriles ni mueble', () => {
+  const web = construirParlanteWeb('ProAc', 'Response DB3', { sensibilidadDb: 86, impedanciaNominalOhm: 8, impedanciaMinOhm: null, potenciaRecMinW: null, potenciaRecMaxW: null }, 'https://example.com/proac');
+  assert.equal(web.forma, undefined);
+  const html = modeloSeccionSala(estadoPorDefecto(), false, 'es', EN_EL_ASIENTO, web);
+  assert.match(html, /<p class="lab" id="lab-formaParlante">Tipo de parlante<\/p><div class="seg dos" role="group" aria-labelledby="lab-formaParlante">/);
+  assert.match(html, /data-campo="formaParlante" data-valor="atril" aria-pressed="true">De estante</);
+  assert.match(html, /data-campo="formaParlante" data-valor="columna" aria-pressed="false">De columna</);
+  assert.ok(html.includes(es.sala3d.notaFormaParlante));
+  assert.match(html, /data-campo="apoyoParlantes"/, 'de estante: sigue la elección de atriles o mueble');
+  const columna = modeloSeccionSala(conCambios(estadoPorDefecto(), { formaParlante: 'columna' }), false, 'es', EN_EL_ASIENTO, web);
+  assert.match(columna, /data-campo="formaParlante" data-valor="columna" aria-pressed="true"/);
+  assert.doesNotMatch(columna, /data-campo="apoyoParlantes"/);
+  assert.ok(columna.includes(es.sala3d.apoyoColumna));
+});
+
+test('Mi sala sin parlante elegido: atriles o mueble, sin preguntar el tipo', () => {
+  const html = modeloSeccionSala(estadoPorDefecto(), false, 'es', EN_EL_ASIENTO, null);
+  assert.match(html, /data-campo="apoyoParlantes"/);
+  assert.doesNotMatch(html, /data-campo="formaParlante"/);
+});
+
 test('Mi sala ya no elige el piso: los materiales de muros, piso y cielo viven en Muros', () => {
   const html = modeloSeccionSala(estadoPorDefecto(), false, 'es', EN_EL_ASIENTO);
   assert.doesNotMatch(html, /data-campo="piso"/);
@@ -211,6 +283,7 @@ test('la frase: lo que falta mientras no hay parlantes y amplificador; después,
     filtroPeine: 'ok',
     asimetria: 'ok',
     anguloEscucha: 'ok',
+    asientoMuroTrasero: 'ok',
   });
   // Mismo veredicto y mismas plantillas que la vista simple, pero los grupos
   // en palabras: aquí no hay tarjetas llamadas «Potencia» o «Sala».
@@ -219,7 +292,7 @@ test('la frase: lo que falta mientras no hay parlantes y amplificador; después,
     subtitulo: 'El sistema funciona, pero conviene atender la potencia.',
     tono: 'warn',
   });
-  const base = { potencia: 'ok', carga: 'ok', amortiguamiento: 'sin-datos', puenteStreamer: null, recorridoStreamer: null, puenteDac: null, recorridoDac: null, modos: 'ok', reverberacion: 'ok', acoplamientoModal: 'ok', filtroPeine: 'ok', asimetria: 'ok', anguloEscucha: 'ok' } as const;
+  const base = { potencia: 'ok', carga: 'ok', amortiguamiento: 'sin-datos', puenteStreamer: null, recorridoStreamer: null, puenteDac: null, recorridoDac: null, modos: 'ok', reverberacion: 'ok', acoplamientoModal: 'ok', filtroPeine: 'ok', asimetria: 'ok', anguloEscucha: 'ok', asientoMuroTrasero: 'ok' } as const;
   const dos = calcularVeredicto({ ...base, carga: 'warn', modos: 'warn' });
   assert.equal(fraseResultado({ spk: true, amp: true }, dos, 'es').subtitulo, 'El sistema funciona, pero conviene atender el acople eléctrico y la sala.');
   assert.equal(fraseResultado({ spk: true, amp: true }, dos, 'en').subtitulo, "The system works, but it's worth addressing the electrical match and the room.");

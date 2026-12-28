@@ -7,6 +7,9 @@ import {
   evaluarFiltroPeine,
   evaluarAsimetria,
   evaluarAnguloEscucha,
+  evaluarAsientoMuroTrasero,
+  DISTANCIA_MIN_MURO_TRASERO_M,
+  DISTANCIA_IDEAL_MURO_TRASERO_M,
   FILTRO_PEINE_RANGO_MIN_HZ,
   FILTRO_PEINE_RANGO_MAX_HZ,
   FILTRO_PEINE_ALPHA_REFLECTANTE_MAX,
@@ -233,4 +236,68 @@ test('severidad nunca es "alert"/"error" en ninguna de las tres reglas — mismo
   const rAngulo = evaluarAnguloEscucha(dAsim);
   assert.notEqual(rAngulo.severidad as string, 'alert');
   assert.notEqual(rAngulo.severidad as string, 'error');
+});
+
+// ---- evaluarAsientoMuroTrasero (criterio del sitio para salas de casa; ideal de EBU Tech 3276) ----
+
+test('el mínimo del asiento al muro de atrás es criterio del sitio, más de 0,8 m; el ideal de una sala profesional, 1,5 m (EBU Tech 3276)', () => {
+  assert.equal(DISTANCIA_MIN_MURO_TRASERO_M, 0.8);
+  assert.equal(DISTANCIA_IDEAL_MURO_TRASERO_M, 1.5);
+});
+
+test('asiento a 0,5 m del muro de atrás → "warn"/"asiento-cerca-muro-trasero", con la distancia, el mínimo y el ideal en crudo, y el umbral rotulado como criterio', () => {
+  const r = evaluarAsientoMuroTrasero(SALA, 4.5, 'yesoCarton');
+  assert.ok(Math.abs(r.distanciaM - 0.5) < 1e-9);
+  assert.equal(r.umbralM, DISTANCIA_MIN_MURO_TRASERO_M);
+  assert.equal(r.idealM, DISTANCIA_IDEAL_MURO_TRASERO_M);
+  assert.equal(r.capaUmbral, 'criterio-editorial');
+  assert.equal(r.severidad, 'warn');
+  assert.equal(r.codigo, 'asiento-cerca-muro-trasero');
+});
+
+test('asiento a 2 m del muro de atrás → "ok"/"asiento-lejos-muro-trasero"', () => {
+  const r = evaluarAsientoMuroTrasero(SALA, 3.0, 'yesoCarton');
+  assert.ok(Math.abs(r.distanciaM - 2.0) < 1e-9);
+  assert.equal(r.severidad, 'ok');
+  assert.equal(r.codigo, 'asiento-lejos-muro-trasero');
+});
+
+test('a 0,80 m exactos no se cumple: el criterio pide MÁS de 0,8 m (3,2 − 2,4 da 0,8000000000000003 en coma flotante)', () => {
+  const r = evaluarAsientoMuroTrasero({ anchoM: 3.2, largoM: 3.2, altoM: 2.4 }, 2.4, 'yesoCarton');
+  assert.equal(r.severidad, 'warn');
+  assert.equal(r.codigo, 'asiento-cerca-muro-trasero');
+});
+
+test('a 0,81 m del muro de atrás ya se cumple → "ok"', () => {
+  const r = evaluarAsientoMuroTrasero(SALA, 4.19, 'yesoCarton');
+  assert.equal(r.severidad, 'ok');
+});
+
+test('la disposición automática en la sala por defecto del sitio (3,2 × 3,2 m) deja el asiento a 0,6 m → "warn" (tope L − 0,6 de sala.ts)', () => {
+  const sala: Sala = { anchoM: 3.2, largoM: 3.2, altoM: 2.4 };
+  const d = calcularDisposicion(sala);
+  const r = evaluarAsientoMuroTrasero(sala, d.puntoDulce.y, 'yesoCarton');
+  assert.ok(Math.abs(r.distanciaM - 0.6) < 1e-9);
+  assert.equal(r.severidad, 'warn');
+});
+
+test('sin muro de atrás (material "vacio": la abertura usada en el cálculo) → "ok"/"sin-muro-trasero", aunque el asiento esté cerca', () => {
+  const r = evaluarAsientoMuroTrasero(SALA, 4.6, 'vacio');
+  assert.ok(Math.abs(r.distanciaM - 0.4) < 1e-9);
+  assert.equal(r.severidad, 'ok');
+  assert.equal(r.codigo, 'sin-muro-trasero');
+});
+
+test('el material del muro no cambia el aviso (es geometría): un panel acústico a 0,5 m sigue en "warn"', () => {
+  assert.equal(evaluarAsientoMuroTrasero(SALA, 4.5, 'panelAcustico').severidad, 'warn');
+  assert.equal(evaluarAsientoMuroTrasero(SALA, 4.5, 'hormigon').severidad, 'warn');
+});
+
+test('asiento muro de atrás: severidad nunca "alert"/"error" — techo de severidad de sala', () => {
+  for (const y of [0.2, 2.5, 4.2, 4.85]) {
+    for (const m of ['hormigon', 'vidrio', 'madera', 'yesoCarton', 'panelAcustico', 'vacio'] as const) {
+      const s = evaluarAsientoMuroTrasero(SALA, y, m).severidad as string;
+      assert.ok(s === 'ok' || s === 'warn', `${y} m · ${m}: ${s}`);
+    }
+  }
 });

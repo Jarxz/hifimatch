@@ -12,13 +12,18 @@ const imp = (p) => import(pathToFileURL(join(RAIZ, p)).href);
 const { es } = await imp('apps/web/src/idioma/es.ts');
 const { en } = await imp('apps/web/src/idioma/en.ts');
 const { elegirMatchDelMes } = await imp('apps/web/src/datos/matchDelMes.ts');
-const { construirFuenteWeb } = await imp('packages/buscador/src/buscador.ts');
+const { construirFuenteWeb, construirParlanteWeb } = await imp('packages/buscador/src/buscador.ts');
 // Lo puro, para comparar la pantalla con el cálculo (mismo resultado en las dos vistas, ADR-013).
-const { leerConfigurador, disposicionDe, salaDe, materialesDe, tratarSuperficie } = await imp('apps/web/src/sala3d/estadoConfigurador.ts');
+const { leerConfigurador, disposicionDe, salaDe, materialesDe, tratarSuperficie, elementosDe, conMedidaElemento, medidaElemento, limitesDe } = await imp('apps/web/src/sala3d/estadoConfigurador.ts');
+const { seSolapan, rangoCentro } = await imp('apps/web/src/sala3d/elementosMuro.ts');
+const { nombresElementos } = await imp('apps/web/src/sala3d/panelMuros.ts');
+const { subwooferPorDefecto, MARGEN_SUBWOOFER_M } = await imp('apps/web/src/sala3d/geometriaSala3d.ts');
 const { resolverEquipo } = await imp('apps/web/src/sala3d/panelConfigurador.ts');
-const { reflexionesPorSuperficie, tratarResuelve } = await imp('apps/web/src/sala3d/panelSonido.ts');
+const { reflexionesPorSuperficie, tratarResuelve, gravesDe } = await imp('apps/web/src/sala3d/panelSonido.ts');
 const { analizarCompartido, construirSnapshot } = await imp('apps/web/src/vista/analisis.ts');
-const { evaluarFiltroPeine } = await imp('packages/engine/src/colocacion.ts');
+const { evaluarFiltroPeine, evaluarAsientoMuroTrasero } = await imp('packages/engine/src/colocacion.ts');
+const { clampPosicionParlante } = await imp('packages/engine/src/sala.ts');
+const { RADIO_ZONA_ESCUCHA_M } = await imp('packages/engine/src/graves.ts');
 const { num } = await imp('apps/web/src/formato/numeros.ts');
 
 const SALIDA = process.argv[2] ?? join(tmpdir(), 'capturas-configurador-3d');
@@ -33,6 +38,8 @@ const FALSOS = {
   dac: construirFuenteWeb('dac', 'Zzyx', 'Qwfp 9', { salidaV: 2, impedanciaSalidaOhm: 100 }, URL_FALSA),
   streamer: construirFuenteWeb('streamer', 'Qqrv', 'Kxjw 7', { salidaV: 2, impedanciaSalidaOhm: 50 }, 'https://example.com/qqrv'),
 };
+// Un parlante hallado en internet: su ficha no dice si es de estante o de columna (bloque 8d).
+const FALSO_PARLANTE = construirParlanteWeb('Wxqz', 'Torre 5', { sensibilidadDb: 88, impedanciaNominalOhm: 8, impedanciaMinOhm: null, potenciaRecMinW: null, potenciaRecMaxW: null }, 'https://example.com/wxqz');
 
 let fallas = 0;
 function chequear(nombre, ok, detalle = '') {
@@ -54,7 +61,13 @@ c.ws.on('message', async (data) => {
     cuerpo = JSON.parse(msg.params.request.postData ?? '{}');
   } catch {}
   pedidos.push(cuerpo);
-  const equipo = FALSOS[cuerpo.categoria];
+  const texto = `${cuerpo.marca ?? ''} ${cuerpo.modelo ?? ''}`;
+  // «Nodisp»: como el servidor de revisión, sin /api (404 sin cuerpo).
+  if (/nodisp/i.test(texto)) {
+    await c.send('Fetch.fulfillRequest', { requestId: msg.params.requestId, responseCode: 404, responseHeaders: [{ name: 'Content-Type', value: 'text/plain' }] });
+    return;
+  }
+  const equipo = cuerpo.categoria === 'parlante' ? (/wxqz/i.test(texto) ? FALSO_PARLANTE : undefined) : FALSOS[cuerpo.categoria];
   const json = JSON.stringify(equipo ? { ok: true, equipo, cacheado: false } : { ok: false, codigo: 'sin-resultado' });
   await c.send('Fetch.fulfillRequest', {
     requestId: msg.params.requestId,
@@ -122,6 +135,58 @@ async function deslizar(campo, valor) {
   await esperar(150);
 }
 const pulsado = (campo, valor) => c.evaluarSeguro(`document.querySelector('#cuerpo button[data-campo="${campo}"][data-valor="${valor}"]')?.getAttribute('aria-pressed') ?? null`);
+/** Los botones «Reflexiones» y «Graves» de Ver el sonido: 'true' | 'false' | null. */
+const presTog = (t) => c.evaluarSeguro(`document.querySelector('#cuerpo [data-tog="${t}"]')?.getAttribute('aria-pressed') ?? null`);
+/** Los subwoofers como los dibuja el configurador (`construirDisposicionVisual`). */
+function subsDe(est) {
+  const sala = salaDe(est);
+  const ubicacion = est.ubicacionSubwoofers ?? 'lados';
+  const pos = (cual) => clampPosicionParlante(est.posiciones?.[cual] ?? subwooferPorDefecto(sala, ubicacion, cual), sala, MARGEN_SUBWOOFER_M);
+  return {
+    sub1: { presente: est.subwoofers === 'uno' || est.subwoofers === 'dos', posicion: pos('sub1') },
+    sub2: { presente: est.subwoofers === 'dos', posicion: pos('sub2') },
+  };
+}
+/** +2,9 / −2,9 / 0,0, como el panel. */
+function conSigno(db, idioma) {
+  const r = Math.round(db * 10) / 10;
+  if (r === 0) return num(0, 1, idioma);
+  return (r > 0 ? '+' : '−') + num(Math.abs(r), 1, idioma);
+}
+/** La parte «Graves» del panel contra el mapa del motor corrido en Node (`gravesDe`). */
+async function revisarGraves(g, idioma, etiqueta) {
+  const n = (idioma === 'es' ? es : en).sala3d;
+  const m = g.mapa;
+  const r = await c.evaluarSeguro(`(() => {
+    const f = document.querySelector('#cuerpo .fact.graves');
+    const s = document.querySelector('#cuerpo .fact.graves-segundo');
+    return {
+      sinDatos: document.querySelector('#cuerpo [data-graves-sin-datos]')?.dataset.gravesSinDatos ?? null,
+      titulo: f?.querySelector('b')?.textContent ?? null,
+      tono: f?.querySelector('[data-graves]')?.dataset.graves ?? null,
+      detalle: f?.querySelector('.fact-detalle')?.textContent ?? null,
+      cuerpo: document.getElementById('cuerpo').textContent,
+      segundo: s ? (s.querySelector('b')?.textContent ?? '') : null,
+      segundoTexto: s ? s.textContent : null,
+    };
+  })()`);
+  if (m.codigo !== 'graves-calculado') {
+    chequear(`Graves (${etiqueta}): sin datos, con el motivo que da el motor`, r.sinDatos === m.codigo && r.titulo === null, `${r.sinDatos} · motor: ${m.codigo}`);
+    return;
+  }
+  const tono = { 'asiento-refuerza-graves': 'refuerza', 'asiento-pierde-graves': 'pierde', 'asiento-graves-parejo': 'parejo' }[m.asiento.codigo];
+  info(`graves (${etiqueta}) según el motor: asiento ${m.asiento.nivelDb.toFixed(2)} dB (${m.asiento.codigo}) · variación ±${m.variacionDb.toFixed(2)} dB · RT60 ${m.rt60S.toFixed(2)} s · ${g.origen}`);
+  chequear(`Graves (${etiqueta}): el asiento dice lo que da el motor`, r.titulo === n.gravesAsiento[m.asiento.codigo] && r.tono === tono, `${r.titulo} · ${r.tono}`);
+  chequear(`Graves (${etiqueta}): la cifra del asiento es la del motor`, !!r.detalle && r.detalle.includes(n.gravesAsientoDetalle({ db: conSigno(m.asiento.nivelDb, idioma) })), (r.detalle ?? '').slice(0, 120));
+  chequear(`Graves (${etiqueta}): la variación alrededor del asiento es la del motor`, r.cuerpo.includes(n.gravesVariacion({ db: num(m.variacionDb, 1, idioma), radio: num(RADIO_ZONA_ESCUCHA_M, 1, idioma) })));
+  chequear(`Graves (${etiqueta}): dice de dónde sale el grave`, r.cuerpo.includes(n.gravesOrigen[g.origen]), g.origen);
+  const sg = g.segundo;
+  if (sg && sg.codigo !== 'segundo-sin-datos') {
+    info(`segundo subwoofer según el motor: ±${sg.variacionUnoDb.toFixed(2)} dB con uno → ±${sg.variacionDosDb.toFixed(2)} dB con los dos (${sg.codigo})`);
+    const cifras = n.gravesSegundoCifras({ uno: num(sg.variacionUnoDb, 1, idioma), dos: num(sg.variacionDosDb, 1, idioma) });
+    chequear(`Graves (${etiqueta}): la comparación con uno es la del motor`, r.segundo === n.gravesSegundo[sg.codigo].titulo && !!r.segundoTexto && r.segundoTexto.includes(cifras), r.segundo ?? '(sin comparación)');
+  } else chequear(`Graves (${etiqueta}): sin comparación (no hay dos subwoofers)`, r.segundo === null);
+}
 
 /** Barrido de la grilla del canvas: celdas con cursor 'grab' → blobs (centros en px). */
 async function barrer(cols = 30, filas = 22) {
@@ -146,10 +211,35 @@ async function barrer(cols = 30, filas = 22) {
     const porX = [...m].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const porY = [...m].sort((a, b) => a[1] - b[1] || a[0] - b[0]);
     const candidatos = [px(ci, cj), px(...porX[0]), px(...porX[porX.length - 1]), px(...porY[0]), px(...porY[porY.length - 1])];
-    return { n: m.length, ...px(ci, cj), candidatos };
+    return { n: m.length, ...px(ci, cj), candidatos, puntos: m.map(([i, j]) => px(i, j)) };
   });
 }
-const OBJETOS = ['parlanteIzq', 'parlanteDer', 'asiento', 'rack', 'mesa'];
+/**
+ * Qué objeto queda en cada punto de la vista general: con `textoEstado` restaurado (y
+ * «Mover libre» encendido), arrastra desde cada punto y anota qué posición cambió. Prueba
+ * primero los candidatos de cada mancha y, si falta alguno de `buscados`, el resto de sus
+ * celdas; se detiene apenas los encuentra a todos.
+ */
+async function mapearObjetos(textoEstado, buscados) {
+  await restaurar(textoEstado);
+  const manchas = await barrer();
+  const puntos = [...manchas.flatMap((b) => b.candidatos), ...manchas.flatMap((b) => b.puntos)];
+  const mapa = {};
+  for (const p of puntos) {
+    if (buscados.every((k) => mapa[k])) break;
+    await restaurar(textoEstado);
+    await c.clic('#btn-libre');
+    await esperar(150);
+    const antes = (await estado()).guardado.posiciones;
+    await c.arrastrar({ x: p.x, y: p.y }, { x: p.x + 26, y: p.y + 16 }, 6);
+    await esperar(250);
+    const k = cambiadas(antes, (await estado()).guardado.posiciones);
+    if (k.length === 1 && !mapa[k[0]]) mapa[k[0]] = { x: p.x, y: p.y };
+  }
+  await restaurar(textoEstado);
+  return { mapa, manchas: manchas.length };
+}
+const OBJETOS = ['parlanteIzq', 'parlanteDer', 'asiento', 'rack', 'mesa', 'sub1', 'sub2'];
 function cambiadas(antes = {}, despues = {}) {
   return OBJETOS.filter((k) => JSON.stringify(antes[k] ?? null) !== JSON.stringify(despues[k] ?? null));
 }
@@ -174,16 +264,20 @@ async function revisarAncho(nombre, ancho) {
     const doc = document.documentElement;
     const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
     const sel = '#panel button, #panel label, #panel p, #panel output, #panel a, #tools button, #tb button, #frase b, #frase small, .marca a, .marca p';
-    const cortados = [...document.querySelectorAll(sel)].filter((el) => visible(el) && el.scrollWidth > el.clientWidth + 1 && !el.closest('#chips'))
+    // El texto sólo para lectores de pantalla (.oculto) se recorta a propósito.
+    const cortados = [...document.querySelectorAll(sel)].filter((el) => visible(el) && el.scrollWidth > el.clientWidth + 1 && !el.closest('#chips') && !el.closest('.oculto'))
       .map((el) => (el.id || el.className || el.tagName) + ':' + el.textContent.trim().slice(0, 24) + ' (' + el.scrollWidth + '>' + el.clientWidth + ')');
     const fuera = [...document.querySelectorAll('#top *, #tools *, #frase *, #pie *')].filter((el) => visible(el)).filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && (b.left < -1 || b.right > innerWidth + 1); })
       .map((el) => (el.id || el.className || el.tagName) + ':' + el.textContent.trim().slice(0, 20));
     const chicos = [...document.querySelectorAll('#panel button, #tools button, #tb button, #pie a')].filter(visible).filter((el) => { const b = el.getBoundingClientRect(); return b.height < 44 || b.width < 44; }).length;
     const v = document.getElementById('vista').getBoundingClientRect();
     const p = document.getElementById('panel').getBoundingClientRect();
-    return { desborde: doc.scrollWidth - doc.clientWidth, cortados, fuera, chicos, vista: [Math.round(v.left), Math.round(v.top), Math.round(v.width), Math.round(v.height)], panel: [Math.round(p.left), Math.round(p.top), Math.round(p.width), Math.round(p.height)] };
+    return { desborde: doc.scrollWidth - doc.clientWidth, alto: doc.scrollHeight - doc.clientHeight, corrida: Math.round(window.scrollY), cortados, fuera, chicos, vista: [Math.round(v.left), Math.round(v.top), Math.round(v.width), Math.round(v.height)], panel: [Math.round(p.left), Math.round(p.top), Math.round(p.width), Math.round(p.height)] };
   })()`);
   chequear(`${nombre}: sin desplazamiento lateral`, r.desborde <= 1, `desborde=${r.desborde}px`);
+  // El body no se desplaza, pero un foco o un scrollIntoView sí corren la página si algo
+  // la alarga (un .oculto sin contenedor posicionado quedaba bajo el borde de la ventana).
+  chequear(`${nombre}: la página no queda más alta que la pantalla ni corrida`, r.alto <= 1 && r.corrida === 0, `sobra=${r.alto}px corrida=${r.corrida}px`);
   chequear(`${nombre}: ningún texto cortado`, r.cortados.length === 0, r.cortados.join(' | '));
   chequear(`${nombre}: nada de la barra superior, las herramientas, la frase ni el pie fuera de la pantalla`, r.fuera.length === 0, r.fuera.join(' | '));
   if (ancho < 820) chequear(`${nombre}: la sala arriba y el panel abajo`, r.panel[1] >= r.vista[1] + r.vista[3] - 1, `vista=${r.vista} panel=${r.panel}`);
@@ -197,7 +291,7 @@ try {
   await cargarLimpio('es');
   let s = await estado();
   chequear('vacía: título de la página', s.title === es.sala3d.titulo, s.title);
-  chequear('vacía: nueve secciones (los cuatro equipos, Mi sala, Muros, Medidas, Ver el sonido, Los números)', s.chips.length === 9, s.chips.join(' · '));
+  chequear('vacía: diez secciones (los cuatro equipos, Subwoofer, Mi sala, Muros, Medidas, Ver el sonido, Los números)', s.chips.length === 10 && s.chips.includes(es.sala3d.seccionSub), s.chips.join(' · '));
   chequear('vacía: abre en Parlantes', s.activa === 'spk');
   chequear('vacía: ninguna sección completa', s.completas.length === 0, s.completas.join(','));
   chequear('vacía: la frase pide elegir equipos', s.titulo === es.sala3d.fraseSinEquipos, s.titulo);
@@ -357,6 +451,7 @@ try {
   }
   chequear('al abrir se alcanzan los dos parlantes, el asiento y el rack', ['parlanteIzq', 'parlanteDer', 'asiento', 'rack'].every((k) => mapa[k]), Object.keys(mapa).join(','));
   chequear('sala cerrada: sin comedor (sólo aparece en la zona abierta)', !mapa.mesa);
+  chequear('sin subwoofer: su silueta se ve pero no se toma (no le quita el toque al parlante derecho)', !mapa.sub1);
 
   if (mapa.parlanteIzq) {
     await restaurar(base);
@@ -486,28 +581,89 @@ try {
   chequear('«en todos los muros»: los cuatro quedan de hormigón', ['muroFrontal', 'muroPosterior', 'muroIzquierdo', 'muroDerecho'].every((k) => ee[k] === 'hormigon'));
   await c.clic('#cuerpo [data-superficie="derecho"]');
   await esperar(200);
-  await c.clic('#cuerpo [data-elemento="librero"]');
+  // Lo que hay en cada muro: «Todo el muro» (uno por muro) y, encima, elementos sueltos (varios).
+  chequear('Muros: «Todo el muro» con sus cuatro opciones', (await c.evaluarSeguro(`document.querySelectorAll('#cuerpo [data-cubierta]').length`)) === 4);
+  chequear('Muros: «Agregar al muro» con seis elementos', (await c.evaluarSeguro(`document.querySelectorAll('#cuerpo [data-agregar]').length`)) === 6);
+  await c.clic('#cuerpo [data-agregar="librero"]');
   await esperar(300);
   ee = await guardadoAhora();
-  chequear('librero en el muro derecho: guardado sólo en ese muro', ee.elementoMuroDerecho === 'librero' && ee.elementoMuroIzquierdo !== 'librero', `${ee.elementoMuroDerecho}/${ee.elementoMuroIzquierdo}`);
+  const libreros = ee.elementos.filter((x) => x.tipo === 'librero');
+  chequear('librero en el muro derecho: guardado sólo en ese muro', libreros.length === 1 && libreros[0].muro === 'derecho', JSON.stringify(ee.elementos));
   chequear('librero: el material del muro no cambia (sólo dibujo)', ee.muroDerecho === 'hormigon');
+  chequear('librero recién agregado: queda elegido en la tabla', (await presionado(`#cuerpo [data-elegir-elemento="${libreros[0]?.id}"]`)) === 'true');
   await c.captura('16-librero-1440-es');
-  await c.clic('#cuerpo [data-elemento="ventanalCompleto"]');
+  await c.clic('#cuerpo [data-cubierta="ventanalCompleto"]');
   await esperar(300);
+  ee = await guardadoAhora();
+  chequear('ventanal de muro a muro: cubre el muro y el librero sigue ahí', ee.elementoMuroDerecho === 'ventanalCompleto' && ee.elementos.some((x) => x.tipo === 'librero' && x.muro === 'derecho'), `${ee.elementoMuroDerecho} · ${ee.elementos.length}`);
   chequear('ventanal de muro a muro: el panel avisa que el cálculo sigue con hormigón', await c.evaluarSeguro(`!!document.querySelector('#cuerpo .aviso') && !!document.querySelector('#cuerpo [data-accion="usarVidrio"]')`));
   await c.captura('17-ventanal-1440-es');
   await c.clic('#cuerpo [data-accion="usarVidrio"]');
   await esperar(300);
   ee = await guardadoAhora();
   chequear('«usar vidrio en el cálculo»: el muro derecho pasa a vidrio y el aviso se va', ee.muroDerecho === 'vidrio' && (await c.evaluarSeguro(`!document.querySelector('#cuerpo [data-accion="usarVidrio"]')`)));
+
+  // Varios elementos en un muro: televisor y dos paneles en el de los parlantes, sin montarse.
   await c.clic('#cuerpo [data-superficie="frontal"]');
   await esperar(200);
-  chequear('muro de los parlantes: ofrece «Televisor»', (await texto('#cuerpo [data-elemento="televisorOCuadro"]')) === es.sala3d.elementos.televisor);
-  await c.clic('#cuerpo [data-elemento="televisorOCuadro"]');
+  chequear('otro muro: ningún elemento elegido', await c.evaluarSeguro(`!document.querySelector('#cuerpo [data-elegir-elemento][aria-pressed="true"]')`));
+  for (const tipo of ['televisor', 'panel', 'panel']) {
+    await c.clic(`#cuerpo [data-agregar="${tipo}"]`);
+    await esperar(300);
+  }
+  ee = await guardadoAhora();
+  chequear('«Agregar»: el foco sigue en el botón tocado después de repintar', await c.evaluarSeguro(`document.activeElement?.dataset.agregar === 'panel'`));
+  let enFrontal = elementosDe(ee, 'frontal');
+  const montados = enFrontal.some((a, i) => enFrontal.some((b, j) => j > i && seSolapan(a, b, ee.H)));
+  chequear('muro de los parlantes: televisor y dos paneles, sin montarse', enFrontal.map((x) => x.tipo).join(',') === 'televisor,panel,panel' && !montados, JSON.stringify(enFrontal));
+  const nombresFrontal = nombresElementos(ee, 'frontal', 'es');
+  const filasEl = await c.evaluarSeguro(`[...document.querySelectorAll('#cuerpo [data-elegir-elemento]')].map((b) => b.textContent.trim())`);
+  chequear('la tabla: una fila por elemento, con los nombres del panel', JSON.stringify(filasEl) === JSON.stringify(enFrontal.map((x) => nombresFrontal.get(x.id))), filasEl.join(' | '));
+  const [panel1, panel2] = enFrontal.filter((x) => x.tipo === 'panel');
+  // Escribir una distancia: el panel va al lugar libre más cercano, como dice el estado (corrido en Node).
+  const esperadoPanel = conMedidaElemento(ee, panel1.id, 'desde', 0.4);
+  await c.evaluarSeguro(`(() => { const i = document.getElementById('el-${panel1.id}-desde'); i.focus(); i.select(); return true; })()`);
+  await c.send('Input.insertText', { text: '0,40' });
+  await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await esperar(500);
+  ee = await guardadoAhora();
+  chequear('escribir 0,40 m: el panel queda donde lo deja el estado, sin montarse', JSON.stringify(ee.elementos) === JSON.stringify(esperadoPanel.elementos), JSON.stringify(elementosDe(ee, 'frontal').map((x) => [x.id, x.posM])));
+  chequear('escribir una medida: ese elemento queda elegido (su marco se ve en la sala)', (await presionado(`#cuerpo [data-elegir-elemento="${panel1.id}"]`)) === 'true');
+  await c.captura('18a-elementos-1440-es');
+  // Elegir en la tabla y borrar con la tecla Supr (el foco queda en el botón, no en un campo).
+  // Ya estaba elegido: el clic no lo suelta (antes era un interruptor y el Supr no borraba nada).
+  await c.clic(`#cuerpo [data-elegir-elemento="${panel1.id}"]`);
+  await esperar(250);
+  chequear('elegir en la tabla: la fila queda marcada (un segundo clic no la suelta)', (await presionado(`#cuerpo [data-elegir-elemento="${panel1.id}"]`)) === 'true');
+  await c.captura('18b-elegido-1440-es');
+  await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
+  await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
+  await esperar(400);
+  ee = await guardadoAhora();
+  chequear('Supr: el elemento elegido se borra (y sólo ese)', !ee.elementos.some((x) => x.id === panel1.id) && elementosDe(ee, 'frontal').length === 2, JSON.stringify(elementosDe(ee, 'frontal').map((x) => x.id)));
+  const anunciado = await c.evaluarSeguro(`[...document.querySelectorAll('#panel p[role="status"]')].map((x) => x.textContent).join(' | ')`);
+  chequear('Supr: se anuncia a los lectores de pantalla', anunciado.includes(es.sala3d.quitado({ objeto: nombresFrontal.get(panel1.id) })), anunciado);
+  // «Quitar» en la fila: lo mismo, sin teclado.
+  await c.clic(`#cuerpo [data-quitar-elemento="${panel2.id}"]`);
   await esperar(300);
+  ee = await guardadoAhora();
+  enFrontal = elementosDe(ee, 'frontal');
+  chequear('«Quitar»: borra ese elemento; el televisor sigue', enFrontal.length === 1 && enFrontal[0].tipo === 'televisor', JSON.stringify(enFrontal));
+  // Esc suelta el elegido.
+  await c.clic(`#cuerpo [data-elegir-elemento="${enFrontal[0].id}"]`);
+  await esperar(250);
+  await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await esperar(300);
+  ee = await guardadoAhora();
+  chequear('Esc: suelta el elegido y no borra nada', (await presionado(`#cuerpo [data-elegir-elemento="${enFrontal[0].id}"]`)) === 'false' && elementosDe(ee, 'frontal').length === 1);
   await c.clic('#cuerpo [data-superficie="posterior"]');
   await esperar(200);
-  chequear('muro del fondo: el mismo botón dice «Cuadro»', (await texto('#cuerpo [data-elemento="televisorOCuadro"]')) === es.sala3d.elementos.cuadro);
+  await c.clic('#cuerpo [data-agregar="cuadro"]');
+  await esperar(300);
+  ee = await guardadoAhora();
+  chequear('muro del fondo: un cuadro, aparte del televisor', elementosDe(ee, 'posterior').map((x) => x.tipo).join(',') === 'cuadro' && elementosDe(ee, 'frontal').length === 1);
   await c.clic('#cuerpo [data-superficie="piso"]');
   await esperar(200);
   await c.clic('#cuerpo [data-material="porcelanato"]');
@@ -525,6 +681,75 @@ try {
   await esperar(300);
   chequear('cielo de hormigón: guardado', (await guardadoAhora()).techo === 'hormigon');
   await c.captura('18-muros-1440-es');
+
+  // Elementos en la sala: el televisor del muro de los parlantes se encuentra barriendo el
+  // cursor «grab» (ficha `sala3d`), se arrastra por su muro, queda elegido y Supr lo borra;
+  // un toque lo elige y abre Muros en su fila.
+  console.log('\n--- 8c. elementos del muro en la sala ---');
+  const conTele = await c.evaluarSeguro(`localStorage.getItem(${JSON.stringify(CLAVE)})`);
+  const tele = elementosDe(await guardadoAhora(), 'frontal')[0];
+  await restaurar(conTele);
+  const manchasEl = await barrer();
+  let puntoTele = null;
+  let movidoTele = null;
+  for (const p of [...manchasEl.flatMap((b) => b.candidatos), ...manchasEl.flatMap((b) => b.puntos)]) {
+    await restaurar(conTele);
+    await c.arrastrar({ x: p.x, y: p.y }, { x: p.x + 40, y: p.y - 24 }, 8);
+    await esperar(300);
+    const despues = await guardadoAhora();
+    const t2 = despues.elementos.find((x) => x.id === tele.id);
+    if (t2 && (t2.posM !== tele.posM || t2.alturaM !== tele.alturaM)) {
+      puntoTele = p;
+      movidoTele = despues;
+      break;
+    }
+  }
+  chequear('el televisor se toma en la sala (cursor «grab») y se arrastra', !!puntoTele, `${manchasEl.length} manchas`);
+  if (puntoTele && movidoTele) {
+    const t2 = movidoTele.elementos.find((x) => x.id === tele.id);
+    const r = rangoCentro('televisor', 'frontal', limitesDe(movidoTele), movidoTele.H);
+    chequear(
+      'arrastrado: sigue en su muro, dentro de él, y se corre y sube',
+      t2.muro === 'frontal' && t2.posM >= r.posMin && t2.posM <= r.posMax && t2.alturaM >= r.altMin && t2.alturaM <= r.altMax && t2.posM !== tele.posM && t2.alturaM > tele.alturaM,
+      `${tele.posM}, ${tele.alturaM} → ${t2.posM}, ${t2.alturaM}`
+    );
+    chequear('arrastrar un elemento no mueve ningún equipo', JSON.stringify(movidoTele.posiciones) === JSON.stringify(leerConfigurador(conTele, () => true).posiciones));
+    await c.captura('18c-tele-arrastrado-1440-es');
+    await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
+    await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
+    await esperar(400);
+    chequear('lo arrastrado queda elegido: Supr lo borra', !(await guardadoAhora()).elementos.some((x) => x.id === tele.id));
+    // Recargar conserva el lugar: la tabla de Muros lo dice igual que el estado.
+    await restaurar(conTele);
+    await c.arrastrar({ x: puntoTele.x, y: puntoTele.y }, { x: puntoTele.x + 40, y: puntoTele.y - 24 }, 8);
+    await esperar(300);
+    const otraVez = await guardadoAhora();
+    await recargar();
+    await c.clic('#chips [data-seccion="muros"]');
+    await esperar(300);
+    await c.clic('#cuerpo [data-superficie="frontal"]');
+    await esperar(300);
+    const valorDesde = await c.evaluarSeguro(`document.getElementById('el-${tele.id}-desde')?.value ?? null`);
+    chequear('recargar: el televisor sigue donde quedó', valorDesde === num(medidaElemento(otraVez, tele.id).desdeM, 2, 'es'), `${valorDesde}`);
+    // Un toque (sin arrastrar) lo elige y abre Muros en su muro.
+    await restaurar(conTele);
+    await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: puntoTele.x, y: puntoTele.y });
+    await c.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: puntoTele.x, y: puntoTele.y, button: 'left', clickCount: 1 });
+    await c.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: puntoTele.x, y: puntoTele.y, button: 'left', clickCount: 1 });
+    await esperar(500);
+    const tocado = await estado();
+    chequear(
+      'tocar el televisor: abre Muros en el muro de los parlantes con su fila elegida',
+      tocado.activa === 'muros' && (await presionado('#cuerpo [data-superficie="frontal"]')) === 'true' && (await presionado(`#cuerpo [data-elegir-elemento="${tele.id}"]`)) === 'true',
+      tocado.activa
+    );
+    await c.captura('18d-tele-tocado-1440-es');
+    await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+    await esperar(400);
+    chequear('Borrar (Mac): también lo quita', !(await guardadoAhora()).elementos.some((x) => x.id === tele.id));
+    await restaurar(conTele);
+  }
 
   // Tocar un muro en la sala abre Muros con ese muro.
   await c.clic('#chips [data-seccion="numeros"]');
@@ -553,6 +778,20 @@ try {
   const grupos = reflexionesPorSuperficie(filtro);
   const puntos = await c.evaluarSeguro(`Object.fromEntries([...document.querySelectorAll('#cuerpo [data-superficie]')].map((b) => [b.dataset.superficie, b.querySelector('.punto')?.className.replace('punto', '').trim() ?? null]))`);
   chequear('Ver el sonido: cada superficie con el estado que da el motor', grupos.every((g) => puntos[g.superficie] === g.estado), JSON.stringify(puntos));
+  // El asiento contra el muro de atrás (0,8 m, criterio del sitio): la misma regla, corrida en Node.
+  const avisoMuroAhora = () => c.evaluarSeguro(`document.querySelector('#cuerpo [data-aviso="muro-trasero"]')?.textContent ?? null`);
+  const muroEsp = evaluarAsientoMuroTrasero(salaDe(ee), disposicionDe(ee).puntoDulce.y, materialesDe(ee).muroPosterior);
+  const avisoMuro = await avisoMuroAhora();
+  info(`asiento → muro de atrás según el motor: ${muroEsp.distanciaM.toFixed(2)} m (${muroEsp.severidad})`);
+  chequear('Ver el sonido: el aviso del muro de atrás aparece justo cuando la regla del motor lo da', (muroEsp.severidad === 'warn') === (avisoMuro !== null), `aviso: ${avisoMuro ? 'sí' : 'no'}`);
+  if (avisoMuro !== null) chequear('el aviso dice la distancia que calcula el motor', avisoMuro.includes(`${num(muroEsp.distanciaM, 2, 'es')} m`), avisoMuro.slice(0, 140));
+  if (avisoMuro !== null) {
+    chequear(
+      'el aviso rotula los 0,8 m como criterio del sitio y cita el ideal profesional, sin CEDIA',
+      avisoMuro.includes('criterio del sitio') && avisoMuro.includes(`${num(muroEsp.idealM, 1, 'es')} m o más`) && !/CEDIA|RP22/.test(avisoMuro),
+      avisoMuro.slice(0, 240)
+    );
+  }
   const fuertes = grupos.filter((g) => g.estado === 'fuerte').map((g) => g.superficie);
   info(`rebotes fuertes según el motor: ${fuertes.join(', ') || 'ninguno'}`);
   const abiertaEn = await c.evaluarSeguro(`document.querySelector('#cuerpo [data-superficie][aria-pressed="true"]')?.dataset.superficie ?? null`);
@@ -591,6 +830,86 @@ try {
     chequear(`Tratar ${tratable}: el rebote deja de ser fuerte`, !despues.includes('fuerte'), despues);
     await c.captura('20-tratado-1440-es');
   } else info('ningún rebote fuerte que «Tratar» resuelva en esta sala');
+
+  // Graves (ADR-016): el mapa del motor en el piso; el panel dice lo mismo que el cálculo corrido en Node.
+  console.log('\n--- 8c. graves ---');
+  const antesGraves = await c.evaluarSeguro(`localStorage.getItem(${JSON.stringify(CLAVE)})`);
+  chequear('Ver el sonido: «Reflexiones» encendido y «Graves» apagado al abrir', (await presTog('reflexiones')) === 'true' && (await presTog('graves')) === 'false', `${await presTog('reflexiones')}/${await presTog('graves')}`);
+  await c.clic('#cuerpo [data-tog="graves"]');
+  await esperar(600);
+  chequear('«Graves»: el botón queda encendido y con el foco', (await presTog('graves')) === 'true' && (await c.evaluarSeguro(`document.activeElement?.dataset.tog === 'graves'`)) === true);
+  const gravesALaVista = await c.evaluarSeguro(`(() => { const p = document.getElementById('cuerpo').getBoundingClientRect(); const f = document.querySelector('#cuerpo .fact.graves')?.getBoundingClientRect(); return f ? [Math.round(f.top), Math.round(p.top), Math.round(p.bottom)] : null; })()`);
+  chequear('«Graves»: lo que dice del asiento queda a la vista, sin desplazar el panel', !!gravesALaVista && gravesALaVista[0] >= gravesALaVista[1] - 1 && gravesALaVista[0] < gravesALaVista[2] - 40, JSON.stringify(gravesALaVista));
+  ee = await guardadoAhora();
+  await revisarGraves(gravesDe(ee, disposicionDe(ee), subsDe(ee)), 'es', 'sin subwoofer');
+  await c.captura('19c-graves-1440-es');
+  if ((await estado()).modo === es.sala3d.botonPlanta) {
+    await c.clic('#btn-modo');
+    await esperar(700);
+    await c.captura('19d-graves-planta-1440-es');
+    await c.clic('#btn-modo');
+    await esperar(500);
+  }
+  await c.clic('#cuerpo [data-tog="reflexiones"]');
+  await esperar(400);
+  chequear('sólo «Graves»: la lista de rebotes se va del panel', (await presTog('reflexiones')) === 'false' && (await c.evaluarSeguro(`document.querySelectorAll('#cuerpo [data-superficie]').length`)) === 0);
+  const muroAhora = evaluarAsientoMuroTrasero(salaDe(ee), disposicionDe(ee).puntoDulce.y, materialesDe(ee).muroPosterior);
+  chequear('sólo «Graves»: el aviso del muro de atrás sigue a la vista si la regla lo da', ((await avisoMuroAhora()) !== null) === (muroAhora.severidad === 'warn'), muroAhora.severidad);
+  await c.captura('19e-solo-graves-1440-es');
+  await c.clic('#cuerpo [data-tog="graves"]');
+  await esperar(400);
+  chequear('los dos apagados: el panel dice qué elegir', (await c.evaluarSeguro(`document.getElementById('cuerpo').textContent`)).includes(es.sala3d.verNada));
+  // Con sólo «Graves», tocar un muro en la sala muestra sus rebotes y el panel baja hasta ellos.
+  const lienzoG = await c.centroDe('#sala3d-canvas');
+  let rebotesPorToque = null;
+  for (const [fx, fy] of [[0.5, 0.28], [0.35, 0.3], [0.62, 0.3], [0.2, 0.45], [0.8, 0.45], [0.5, 0.2]]) {
+    if ((await estado()).activa !== 'sonido') {
+      await c.clic('#chips [data-seccion="sonido"]');
+      await esperar(400);
+    }
+    if ((await presTog('graves')) !== 'true') {
+      await c.clic('#cuerpo [data-tog="graves"]');
+      await esperar(400);
+    }
+    if ((await presTog('reflexiones')) !== 'false') {
+      await c.clic('#cuerpo [data-tog="reflexiones"]');
+      await esperar(400);
+    }
+    const x = lienzoG.left + lienzoG.w * fx;
+    const y = lienzoG.top + lienzoG.h * fy;
+    await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await c.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+    await c.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+    await esperar(900);
+    if ((await estado()).activa === 'sonido' && (await presTog('reflexiones')) === 'true') {
+      rebotesPorToque = await c.evaluarSeguro(`(() => { const p = document.getElementById('cuerpo').getBoundingClientRect(); const l = document.getElementById('lab-superficie')?.getBoundingClientRect(); return { superficie: document.querySelector('#cuerpo [data-superficie][aria-pressed="true"]')?.dataset.superficie ?? null, graves: !!document.querySelector('#cuerpo .fact.graves'), rotulo: l ? [Math.round(l.top), Math.round(p.top), Math.round(p.bottom)] : null }; })()`);
+      break;
+    }
+  }
+  chequear('sólo «Graves» y tocar un muro en la sala: aparecen sus rebotes, sin apagar el grave', !!rebotesPorToque && rebotesPorToque.graves && ['frontal', 'posterior', 'izquierdo', 'derecho'].includes(rebotesPorToque.superficie), JSON.stringify(rebotesPorToque));
+  const rot = rebotesPorToque?.rotulo;
+  chequear('… y el panel baja solo hasta «Rebote en»', !!rot && rot[0] >= rot[1] - 1 && rot[0] < rot[2] - 40, JSON.stringify(rot));
+  await c.captura('19g-graves-toque-muro-1440-es');
+  // Sin el muro de atrás en el cálculo, el modelo de sala cerrada no vale: el panel lo dice y no dibuja.
+  await c.clic('#chips [data-seccion="muros"]');
+  await esperar(300);
+  await c.clic('#cuerpo [data-superficie="posterior"]');
+  await esperar(200);
+  chequear('Muros: el muro del fondo ofrece «vacío» (la abertura)', await c.evaluarSeguro(`!!document.querySelector('#cuerpo [data-material="vacio"]')`));
+  await c.clic('#cuerpo [data-material="vacio"]');
+  await esperar(300);
+  await c.clic('#chips [data-seccion="sonido"]');
+  await esperar(400);
+  if ((await presTog('graves')) !== 'true') {
+    await c.clic('#cuerpo [data-tog="graves"]');
+    await esperar(500);
+  }
+  ee = await guardadoAhora();
+  const gAbierta = gravesDe(ee, disposicionDe(ee), subsDe(ee));
+  chequear('muro del fondo abierto: el motor no calcula el mapa', gAbierta.mapa.codigo === 'graves-muro-abierto', gAbierta.mapa.codigo);
+  await revisarGraves(gAbierta, 'es', 'muro del fondo abierto');
+  await c.captura('19f-graves-sin-muro-1440-es');
+  await restaurar(antesGraves);
 
   // Medidas: cotas en la sala y la tabla editable.
   await c.clic('#chips [data-seccion="medidas"]');
@@ -639,9 +958,216 @@ try {
   chequear('Los números: el nivel en el asiento es el del análisis de la vista simple', splPantalla.startsWith(`${num(sEsp.resPot.splDisponibleDb, 1, 'es')} dB`), `${splPantalla} vs ${num(sEsp.resPot.splDisponibleDb, 1, 'es')}`);
   const reglas = await c.evaluarSeguro(`[...document.querySelectorAll('#cuerpo details.regla')].map((d) => d.querySelector('.capa')?.textContent ?? '')`);
   chequear('Los números: cada regla con su capa a la vista', reglas.length >= 8 && reglas.every((x) => x.length > 0), `${reglas.length} reglas`);
+  const cifraMuro = cifras[es.sala3d.cifraAsientoMuro] ?? '';
+  const cifraEsp = sEsp.resMuroTrasero.codigo === 'sin-muro-trasero' ? es.sala3d.cifraSinMuro : `${num(sEsp.resMuroTrasero.distanciaM, 2, 'es')} m`;
+  chequear('Los números: el asiento al muro de atrás es la cifra del análisis de la vista simple', cifraMuro === cifraEsp, `${cifraMuro} vs ${cifraEsp}`);
   await c.captura('22-numeros-1440-es');
   await revisarIdioma('es');
   await revisarAncho('1440 px ES (Los números)', 1440);
+
+  // Más fondo: el asiento se aleja del muro de atrás y el aviso tiene que irse.
+  await c.clic('#chips [data-seccion="sala"]');
+  await esperar(300);
+  await deslizar('L', 5.0);
+  await c.clic('#chips [data-seccion="sonido"]');
+  await esperar(400);
+  ee = await guardadoAhora();
+  const muroLejos = evaluarAsientoMuroTrasero(salaDe(ee), disposicionDe(ee).puntoDulce.y, materialesDe(ee).muroPosterior);
+  const avisoLejos = await avisoMuroAhora();
+  info(`fondo de 5,0 m: asiento → muro de atrás ${muroLejos.distanciaM.toFixed(2)} m (${muroLejos.severidad})`);
+  chequear('fondo de 5,0 m: el aviso del muro de atrás sigue a la regla del motor', (muroLejos.severidad === 'warn') === (avisoLejos !== null), `aviso: ${avisoLejos ? 'sí' : 'no'}`);
+  chequear('el aviso del muro de atrás se probó cerca y lejos (los dos estados)', new Set([muroEsp.severidad, muroLejos.severidad]).size === 2, `${muroEsp.severidad} / ${muroLejos.severidad}`);
+  await c.captura('22b-sonido-fondo-5m-1440-es');
+
+  // ================= 8d. Parlantes de columna, forma elegida, búsqueda sin servidor =================
+  console.log('\n--- 8d. columna, forma elegida y búsqueda sin servidor ---');
+  await restaurar(base);
+  const miSala = () =>
+    c.evaluarSeguro(`({ apoyo: !!document.querySelector('#cuerpo [data-campo="apoyoParlantes"]'), tipo: !!document.querySelector('#cuerpo [data-campo="formaParlante"]'), texto: document.getElementById('cuerpo').innerText })`);
+  // a) «Sobre el mueble» elegido con un parlante de estante; después, uno de columna del catálogo.
+  await c.clic('#chips [data-seccion="sala"]');
+  await esperar(300);
+  await c.clic('#cuerpo button[data-campo="apoyoParlantes"][data-valor="mueble"]');
+  await esperar(400);
+  chequear('columna: antes, «Sobre el mueble» con el parlante de estante', (await pulsado('apoyoParlantes', 'mueble')) === 'true');
+  await c.clic('#chips [data-seccion="spk"]');
+  await esperar(300);
+  await escribir('sopra');
+  await esperar(400);
+  lista = await items();
+  chequear('columna: «sopra» encuentra el Focal Sopra N°2', lista.some((x) => x.id === 'focal-sopra-n2'), lista.map((x) => x.id).join(', '));
+  await c.clic('#res .resultado-item[data-elegir-id="focal-sopra-n2"]');
+  await esperar(2300);
+  await c.clic('#chips [data-seccion="sala"]');
+  await esperar(300);
+  let ms = await miSala();
+  chequear('columna: Mi sala no ofrece atriles ni mueble, ni pregunta el tipo', !ms.apoyo && !ms.tipo, JSON.stringify({ apoyo: ms.apoyo, tipo: ms.tipo }));
+  chequear('columna: lo explica en pantalla', ms.texto.includes(es.sala3d.apoyoColumna));
+  await c.captura('24-columna-1440-es');
+  await c.clic('#chips [data-seccion="medidas"]');
+  await esperar(400);
+  // En modo normal el rack no se mueve: su fila existe pero sin campos (solo `data-elegir`).
+  chequear('columna: sin mueble, el rack vuelve a estar aparte (tiene su fila en Medidas)', await c.evaluarSeguro(`!!document.querySelector('#cuerpo table.mt button[data-elegir="rack"]')`));
+  await c.clic('#btn-medidas');
+  await esperar(200);
+  // b) Un parlante hallado en internet, sin forma en su ficha: la persona elige.
+  await c.clic('#chips [data-seccion="spk"]');
+  await esperar(300);
+  const p8 = pedidos.length;
+  await escribir('Wxqz Torre 5');
+  await esperar(2300);
+  chequear('sin forma: la búsqueda en internet (simulada) sale sola', pedidos.length === p8 + 1, `pedidos=${pedidos.length - p8}`);
+  let g8 = await guardadoAhora();
+  if (g8.spk !== FALSO_PARLANTE.id) {
+    lista = await items();
+    if (lista.some((x) => x.id === FALSO_PARLANTE.id)) await c.clic(`#res .resultado-item[data-elegir-id="${FALSO_PARLANTE.id}"]`);
+    await esperar(500);
+    g8 = await guardadoAhora();
+  }
+  chequear('sin forma: el parlante hallado queda elegido', g8.spk === FALSO_PARLANTE.id, `${g8.spk}`);
+  await esperar(1900);
+  await c.clic('#chips [data-seccion="sala"]');
+  await esperar(300);
+  ms = await miSala();
+  chequear('sin forma: Mi sala pregunta el tipo, con «De estante» por defecto', ms.tipo && (await pulsado('formaParlante', 'atril')) === 'true' && ms.texto.includes(es.sala3d.notaFormaParlante));
+  chequear('sin forma, de estante: sigue la elección de atriles o mueble', ms.apoyo);
+  await c.clic('#cuerpo button[data-campo="formaParlante"][data-valor="columna"]');
+  await esperar(500);
+  g8 = await guardadoAhora();
+  ms = await miSala();
+  chequear('«De columna»: queda guardado, y desaparecen atriles y mueble', g8.formaParlante === 'columna' && !ms.apoyo && ms.texto.includes(es.sala3d.apoyoColumna), JSON.stringify({ forma: g8.formaParlante, apoyo: ms.apoyo }));
+  await c.captura('25-sin-forma-columna-1440-es');
+  // c) Sin servidor de búsqueda (como la copia local): un solo aviso, claro, y qué hacer.
+  await c.clic('#chips [data-seccion="spk"]');
+  await esperar(300);
+  await escribir('Nodisp 1');
+  await esperar(2300);
+  const fallo = await c.evaluarSeguro(`({ estado: document.querySelector('#res .resultado-estado')?.textContent ?? '', intro: document.querySelector('#res .manual-intro')?.textContent ?? '', texto: document.getElementById('res')?.innerText ?? '' })`);
+  chequear('sin servidor: avisa que la búsqueda en internet no está disponible', fallo.estado === es.config.buscarEstadoNoDisponible, fallo.estado);
+  chequear('sin servidor: dice qué hacer, sin prometer «avisar al sitio» ni datos a mano', fallo.intro === es.config.buscarSinResultadoSinAvisar && !/avis|a mano/i.test(fallo.texto), fallo.texto);
+  await c.captura('26-sin-servidor-1440-es');
+
+  // ================= 8e. Subwoofer: uno o dos, sólo dibujo =================
+  console.log('\n--- 8e. subwoofer ---');
+  await restaurar(base);
+  /** Las tres distancias de la fila de un objeto en Medidas (izq · der · frente); `null` sin fila. */
+  const filaMedidas = (objeto) =>
+    c.evaluarSeguro(
+      `(() => { const b = document.querySelector('#cuerpo table.mt button[data-elegir="${objeto}"]'); return b ? [...b.closest('tr').querySelectorAll('td')].map((td) => td.querySelector('input')?.value ?? td.textContent.trim()) : null; })()`
+    );
+  const textoCuerpo = () => c.evaluarSeguro(`document.getElementById('cuerpo').innerText`);
+  await c.clic('#chips [data-seccion="sub"]');
+  await esperar(300);
+  s = await estado();
+  chequear('Subwoofer: la sección abre con «Ninguno»', s.activa === 'sub' && (await pulsado('subwoofers', 'ninguno')) === 'true', s.activa);
+  chequear('Subwoofer: dice que sólo se dibuja y cómo moverlo', (await textoCuerpo()).includes(es.sala3d.notaSub));
+  chequear('Subwoofer: sin elegir, ni tamaño ni ubicación, y la sección sin completar', (await c.evaluarSeguro(`!document.querySelector('#cuerpo [data-campo="tamanoSubwoofer"]') && !document.querySelector('#cuerpo [data-campo="ubicacionSubwoofers"]')`)) && !s.completas.includes('sub'));
+  await c.clic('#cuerpo button[data-campo="subwoofers"][data-valor="uno"]');
+  await esperar(350);
+  await c.captura('27-sub-cae-1440-es');
+  ee = await guardadoAhora();
+  s = await estado();
+  chequear('«Uno»: queda guardado y la sección se marca completa', ee.subwoofers === 'uno' && s.completas.includes('sub'), `${ee.subwoofers} · ${s.completas.join(',')}`);
+  chequear('«Uno»: aparece el tamaño, «Compacto» por defecto', (await pulsado('tamanoSubwoofer', 'chico')) === 'true');
+  chequear('«Uno»: el foco queda en el botón tocado', await c.evaluarSeguro(`document.activeElement?.dataset.campo === 'subwoofers' && document.activeElement?.dataset.valor === 'uno'`));
+  await esperar(1900);
+  s = await estado();
+  chequear('después de elegirlo: el panel sigue en Subwoofer (el tamaño se elige ahí)', s.activa === 'sub', s.activa);
+  await c.captura('27b-sub-uno-1440-es');
+  // En pantalla queda junto al parlante derecho: los dos se tienen que poder tomar.
+  const conSub = await c.evaluarSeguro(`localStorage.getItem(${JSON.stringify(CLAVE)})`);
+  const { mapa: mapaSub } = await mapearObjetos(conSub, ['parlanteDer', 'sub1']);
+  chequear('con el subwoofer puesto: se alcanzan el parlante derecho y el subwoofer', !!mapaSub.parlanteDer && !!mapaSub.sub1, Object.keys(mapaSub).join(','));
+  // Medidas: su fila, donde lo pone la maqueta (0,33 m del muro de los parlantes).
+  await c.clic('#chips [data-seccion="medidas"]');
+  await esperar(400);
+  const p1 = subwooferPorDefecto(salaDe(ee), 'lados', 'sub1');
+  let f1 = await filaMedidas('sub1');
+  chequear('Medidas: el subwoofer tiene su fila; el segundo, todavía no', !!f1 && (await filaMedidas('sub2')) === null, JSON.stringify(f1));
+  chequear('Medidas: el subwoofer a 0,33 m del muro de los parlantes y hacia la derecha', !!f1 && f1[0] === num(p1.x, 2, 'es') && f1[2] === num(p1.y, 2, 'es'), JSON.stringify({ f1, p1 }));
+  chequear('Medidas, modo normal: el subwoofer no se escribe (quieto, como el rack)', await c.evaluarSeguro(`!document.getElementById('m-sub1-izq')`));
+  // Dos iguales y esquinas opuestas.
+  await c.clic('#chips [data-seccion="sub"]');
+  await esperar(300);
+  await c.clic('#cuerpo button[data-campo="subwoofers"][data-valor="dos"]');
+  await esperar(500);
+  ee = await guardadoAhora();
+  chequear('«Dos iguales»: guardado, con «Uno a cada lado» por defecto', ee.subwoofers === 'dos' && (await pulsado('ubicacionSubwoofers', 'lados')) === 'true', ee.subwoofers);
+  await c.captura('28-sub-dos-lados-1440-es');
+  await c.clic('#cuerpo button[data-campo="ubicacionSubwoofers"][data-valor="opuestos"]');
+  await esperar(500);
+  ee = await guardadoAhora();
+  chequear('«Esquinas opuestas»: guardado', ee.ubicacionSubwoofers === 'opuestos', ee.ubicacionSubwoofers);
+  await c.captura('28b-sub-dos-opuestos-1440-es');
+  // Graves con los dos: el mapa sale de los subwoofers y se compara con uno solo (la misma cuenta del motor).
+  await c.clic('#chips [data-seccion="sonido"]');
+  await esperar(400);
+  if ((await presTog('graves')) !== 'true') {
+    await c.clic('#cuerpo [data-tog="graves"]');
+    await esperar(600);
+  }
+  ee = await guardadoAhora();
+  await revisarGraves(gravesDe(ee, disposicionDe(ee), subsDe(ee)), 'es', 'dos subwoofers en esquinas opuestas');
+  await c.captura('28c-graves-dos-opuestos-1440-es');
+  await c.clic('#chips [data-seccion="sub"]');
+  await esperar(300);
+  await c.clic('#cuerpo button[data-campo="ubicacionSubwoofers"][data-valor="lados"]');
+  await esperar(500);
+  await c.clic('#chips [data-seccion="sonido"]');
+  await esperar(400);
+  ee = await guardadoAhora();
+  await revisarGraves(gravesDe(ee, disposicionDe(ee), subsDe(ee)), 'es', 'dos subwoofers, uno a cada lado');
+  await c.captura('28d-graves-dos-lados-1440-es');
+  await c.clic('#chips [data-seccion="sub"]');
+  await esperar(300);
+  await c.clic('#cuerpo button[data-campo="ubicacionSubwoofers"][data-valor="opuestos"]');
+  await esperar(500);
+  ee = await guardadoAhora();
+  chequear('de vuelta en «Esquinas opuestas» para seguir', ee.ubicacionSubwoofers === 'opuestos', ee.ubicacionSubwoofers);
+  await c.clic('#chips [data-seccion="medidas"]');
+  await esperar(400);
+  const p2 = subwooferPorDefecto(salaDe(ee), 'opuestos', 'sub2');
+  const f2 = await filaMedidas('sub2');
+  chequear('esquinas opuestas: el segundo, en la esquina del fondo a la izquierda', !!f2 && f2[0] === num(p2.x, 2, 'es') && f2[2] === num(p2.y, 2, 'es'), JSON.stringify({ f2, p2 }));
+  // Mover libre: escribir una medida lo mueve, con el recorte de su tamaño.
+  await c.clic('#btn-libre');
+  await esperar(300);
+  await c.evaluarSeguro(`(() => { const i = document.getElementById('m-sub2-izq'); i.focus(); i.select(); return true; })()`);
+  await c.send('Input.insertText', { text: '0,05' });
+  await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await esperar(500);
+  ee = await guardadoAhora();
+  const q2 = ee.posiciones.sub2;
+  chequear('escribir 0,05 m: el subwoofer queda entero dentro de la sala (su centro a 0,22 m del muro)', !!q2 && Math.abs(q2.x - MARGEN_SUBWOOFER_M) < 1e-9, JSON.stringify(q2));
+  await recargar();
+  ee = await guardadoAhora();
+  s = await estado();
+  chequear('recargar: dos subwoofers, esquinas opuestas, el movido donde quedó y «Mover libre» encendido', ee.subwoofers === 'dos' && ee.ubicacionSubwoofers === 'opuestos' && !!ee.posiciones.sub2 && Math.abs(ee.posiciones.sub2.x - MARGEN_SUBWOOFER_M) < 1e-9 && s.libre === 'true', JSON.stringify({ n: ee.subwoofers, u: ee.ubicacionSubwoofers, p: ee.posiciones.sub2, libre: s.libre }));
+  // Arrastre: el primero sigue donde lo encontró el mapeo (misma sala y misma cámara).
+  if (mapaSub.sub1) {
+    const antesSub = ee.posiciones.sub1 ?? null;
+    await c.arrastrar(mapaSub.sub1, { x: mapaSub.sub1.x - 40, y: mapaSub.sub1.y + 25 }, 6);
+    await esperar(300);
+    ee = await guardadoAhora();
+    const r1 = ee.posiciones.sub1;
+    chequear('Mover libre: arrastrar el subwoofer lo mueve, dentro de la sala', !!r1 && JSON.stringify(r1) !== JSON.stringify(antesSub) && r1.x >= MARGEN_SUBWOOFER_M - 1e-9 && r1.x <= ee.W - MARGEN_SUBWOOFER_M + 1e-9 && r1.y >= MARGEN_SUBWOOFER_M - 1e-9, JSON.stringify(r1));
+  } else info('el subwoofer no quedó a la vista al abrir: sin prueba de arrastre');
+  // Tamaño grande; después, ninguno.
+  await c.clic('#chips [data-seccion="sub"]');
+  await esperar(300);
+  await c.clic('#cuerpo button[data-campo="tamanoSubwoofer"][data-valor="grande"]');
+  await esperar(500);
+  ee = await guardadoAhora();
+  chequear('«Grande»: guardado, sin perder dónde estaban', ee.tamanoSubwoofer === 'grande' && !!ee.posiciones.sub2, JSON.stringify({ t: ee.tamanoSubwoofer, p: ee.posiciones.sub2 }));
+  await c.captura('29-sub-grandes-1440-es');
+  await c.clic('#cuerpo button[data-campo="subwoofers"][data-valor="ninguno"]');
+  await esperar(600);
+  ee = await guardadoAhora();
+  s = await estado();
+  chequear('«Ninguno»: guardado, sin el segundo y sin tamaño a la vista', ee.subwoofers === 'ninguno' && !ee.posiciones.sub2 && !s.completas.includes('sub') && (await c.evaluarSeguro(`!document.querySelector('#cuerpo [data-campo="tamanoSubwoofer"]')`)), JSON.stringify({ n: ee.subwoofers, p2: ee.posiciones.sub2 ?? null }));
+  await revisarIdioma('es');
+  await revisarAncho('1440 px ES (Subwoofer)', 1440);
 
   // ================= 9. Inglés en el lugar =================
   console.log('\n--- 9. inglés ---');
@@ -663,6 +1189,14 @@ try {
   await esperar(400);
   await revisarIdioma('en');
   await c.captura('10-en-amp-1440');
+  await c.clic('#chips [data-seccion="sonido"]');
+  await esperar(400);
+  await c.clic('#cuerpo [data-tog="graves"]');
+  await esperar(600);
+  ee = await guardadoAhora();
+  await revisarGraves(gravesDe(ee, disposicionDe(ee), subsDe(ee)), 'en', 'EN');
+  await revisarIdioma('en');
+  await c.captura('10b-en-graves-1440');
   await c.clic('#otro-idioma');
   await esperar(400);
   chequear('ES: vuelve al español', (await estado()).lang.startsWith('es'));
@@ -701,11 +1235,28 @@ try {
       await esperar(400);
       await revisarAncho(`${ancho} px ${idioma.toUpperCase()} (amplificador)`, ancho);
       await c.captura(`14-${ancho}-${idioma}-amp`);
-      for (const seccion of ['muros', 'medidas', 'sonido', 'numeros']) {
+      for (const seccion of ['sub', 'muros', 'medidas', 'sonido', 'numeros']) {
         await c.clic(`#chips [data-seccion="${seccion}"]`);
         await esperar(400);
         await revisarAncho(`${ancho} px ${idioma.toUpperCase()} (${seccion})`, ancho);
         if (ancho === 360) await c.captura(`23-${ancho}-${idioma}-${seccion}`);
+        if (seccion === 'muros') {
+          // La tabla de elementos (nombre, dos medidas y «Quitar») también cabe.
+          if ((await c.evaluarSeguro(`document.querySelectorAll('#cuerpo [data-elegir-elemento]').length`)) === 0) {
+            for (const tipo of ['panel', 'puerta']) {
+              await c.clic(`#cuerpo [data-agregar="${tipo}"]`);
+              await esperar(300);
+            }
+          }
+          await revisarAncho(`${ancho} px ${idioma.toUpperCase()} (muros con elementos)`, ancho);
+          if (ancho === 360) await c.captura(`23-${ancho}-${idioma}-muros-elementos`);
+        }
+        if (seccion === 'sonido') {
+          await c.clic('#cuerpo [data-tog="graves"]');
+          await esperar(600);
+          await revisarAncho(`${ancho} px ${idioma.toUpperCase()} (graves)`, ancho);
+          await c.captura(`23-${ancho}-${idioma}-graves`);
+        }
       }
       await revisarIdioma(idioma);
     }
@@ -718,8 +1269,8 @@ try {
     await c.captura('zz-excepcion');
   } catch {}
 } finally {
-  console.log('\n--- consola del navegador (errores y advertencias; sin los 404 del servidor de prueba) ---');
-  const util = c.consola.filter((l) => !/_vercel\/insights|favicon\.ico/.test(l));
+  console.log('\n--- consola del navegador (errores y advertencias; sin los 404 del servidor de prueba ni el 404 simulado del bloque 8d) ---');
+  const util = c.consola.filter((l) => !/_vercel\/insights|favicon\.ico|api\/buscar-equipo/.test(l));
   console.log(util.length ? util.join('\n') : '(vacía)');
   console.log(`\npedidos a la búsqueda web simulada: ${pedidos.length}`);
   console.log(`FALLAS: ${fallas}`);

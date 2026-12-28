@@ -14,7 +14,7 @@
  * que el incremento de arrastre les dé una posición real movible.
  */
 import type { Sala, DisposicionSala, Punto } from '../../../../packages/engine/src/sala.ts';
-import { MARGEN_MURO_MIN_M } from '../../../../packages/engine/src/sala.ts';
+import { MARGEN_MURO_MIN_M, clampPosicionParlante } from '../../../../packages/engine/src/sala.ts';
 import type { NombreReflexion, ResultadoFiltroPeine } from '../../../../packages/engine/src/colocacion.ts';
 import { FILTRO_PEINE_ALPHA_REFLECTANTE_MAX } from '../../../../packages/engine/src/colocacion.ts';
 import { gradosARadianes, radianesAGrados } from '../../../../packages/engine/src/unidades.ts';
@@ -23,6 +23,8 @@ import type { MaterialMuro, MaterialPiso, MaterialTecho } from '../../../../pack
 import type { AbiertaHacia, ElementoMuro, ApoyoParlantes, AsientoTipo } from '../estado.ts';
 import type { FormaParlante, FormaAmplificador, FormaFuente } from '../../../../packages/data/src/forma.ts';
 import { FORMA_PARLANTE_POR_DEFECTO, FORMA_AMPLIFICADOR_POR_DEFECTO, FORMA_FUENTE_POR_DEFECTO } from '../../../../packages/data/src/forma.ts';
+import type { ElementoEnMuro } from './elementosMuro.ts';
+import { esCubierta, piezasDeElementos } from './elementosMuro.ts';
 
 export type NombreMuro = 'frontal' | 'posterior' | 'izquierdo' | 'derecho';
 
@@ -45,11 +47,14 @@ export interface MuroDescriptor {
    * valor de `AbiertaHacia` que lo afecte). */
   visible: boolean;
   material: MaterialMuro;
+  /** En la sala 3D, lo que cubre el muro entero; en «Mover en 3D», el valor
+   * de la vista simple. */
   elemento: ElementoMuro;
   /** Extremos del muro en el plano XY (altura la da `limites.altoM`). */
   a: Punto;
   b: Punto;
-  /** Lo que se dibuja sobre el muro según `elemento` (`piezasDeMuro`). */
+  /** Lo que se dibuja sobre el muro: lo que lo cubre (`piezasDeMuro`) y, en
+   * la sala 3D, sus elementos sueltos (`piezasDeElementos`, con `id`). */
   piezas: PiezaMuro[];
 }
 
@@ -62,6 +67,9 @@ export interface MuroDescriptor {
  */
 export interface PiezaMuro {
   tipo: 'ventana' | 'vidrioCompleto' | 'cortina' | 'librero' | 'panel' | 'puerta' | 'televisor' | 'cuadro';
+  /** Sólo un elemento suelto de la sala 3D (`elementosMuro.ts`): se toca, se
+   * arrastra por su muro y se borra. */
+  id?: string;
   u0: number;
   u1: number;
   v0: number;
@@ -103,6 +111,24 @@ export interface EquipoVisual<F> {
   posicion: Punto;
 }
 
+/** Subwoofers de la sala 3D: uno o dos, fuera del catálogo. Sólo se dibujan:
+ * el motor todavía no tiene regla de graves (`yo/pendientes.md`). */
+export type CantidadSubwoofers = 'ninguno' | 'uno' | 'dos';
+export type TamanoSubwoofer = 'chico' | 'grande';
+export type UbicacionSubwoofers = 'lados' | 'opuestos';
+
+export interface SubwooferVisual {
+  /** `false` con «Ninguno»: el primero queda como silueta arena. */
+  presente: boolean;
+  /** El segundo sólo se dibuja con dos; sin datos de subwoofer (la vista
+   * simple), ninguno. */
+  visible: boolean;
+  posicion: Punto;
+  /** `rotation.y` de la escena (frente en +Z local): hacia el fondo de la
+   * sala, o hacia adelante si está en el fondo. */
+  anguloRad: number;
+}
+
 export interface DisposicionVisualSala3d {
   limites: LimitesSala;
   /** Siempre los 4, en este orden fijo. */
@@ -133,6 +159,7 @@ export interface DisposicionVisualSala3d {
    * +Z local): de dibujo, el motor no tiene directividad. */
   giro: { izqRad: number; derRad: number };
   alfombra: Alfombra;
+  subwoofers: { tamano: TamanoSubwoofer; sub1: SubwooferVisual; sub2: SubwooferVisual };
 }
 
 /** La alfombra sobre el piso: rectángulo girado hacia los parlantes. */
@@ -193,6 +220,37 @@ export const MARGEN_RACK_M = MARGEN_MURO_MIN_M + ANCLA_RACK_SEPARACION_M;
 /** Cuánto sobra el mueble de los parlantes más allá del centro de cada uno
  * (ilustrativo, como todo el mobiliario: no es una regla física). */
 const SOBRANTE_MUEBLE_M = 0.25;
+
+/**
+ * Margen de recorte del centro de un subwoofer: la mitad del grande (0,42 m
+ * de lado en `escenaSala3d.ts`) y un centímetro. Ilustrativo, como su
+ * tamaño: con el margen normal de pared, asomaría por el muro. Exportado:
+ * `estadoConfigurador.ts` recorta con él antes de guardar.
+ */
+export const MARGEN_SUBWOOFER_M = 0.22;
+/** Lugar inicial, el de la maqueta (`sala3d-prototipo.html`): el centro a
+ * 0,33 m del muro y hacia el lado, a 0,9 del camino entre el centro de la
+ * sala y 0,28 m del muro lateral. Es un dibujo, no una recomendación de
+ * ubicación: el sitio no calcula graves todavía. */
+const SUB_DESDE_MURO_M = 0.33;
+const SUB_DESDE_LADO_M = 0.28;
+const SUB_FRACCION_LADO = 0.9;
+/** Más allá de esta fracción del fondo, el subwoofer mira hacia adelante. */
+const SUB_FRACCION_FONDO = 0.6;
+
+/** Dónde va cada subwoofer si nadie lo movió: el primero junto al muro de los
+ * parlantes, del lado derecho; el segundo en espejo, en la misma línea («uno
+ * a cada lado») o junto al muro del fondo («esquinas opuestas»). */
+export function subwooferPorDefecto(sala: Sala, ubicacion: UbicacionSubwoofers, cual: 'sub1' | 'sub2'): Punto {
+  const x = sala.anchoM / 2 + SUB_FRACCION_LADO * (sala.anchoM / 2 - SUB_DESDE_LADO_M);
+  if (cual === 'sub1') return { x, y: SUB_DESDE_MURO_M };
+  return { x: sala.anchoM - x, y: ubicacion === 'opuestos' ? sala.largoM - SUB_DESDE_MURO_M : SUB_DESDE_MURO_M };
+}
+
+function subwooferVisual(sala: Sala, p: Punto, presente: boolean, visible: boolean): SubwooferVisual {
+  const posicion = clampPosicionParlante(p, sala, MARGEN_SUBWOOFER_M);
+  return { presente, visible, posicion, anguloRad: posicion.y > SUB_FRACCION_FONDO * sala.largoM ? Math.PI : 0 };
+}
 
 // ---- giro de los parlantes ----
 
@@ -418,7 +476,8 @@ function construirMuros(
   limites: LimitesSala,
   abiertaHacia: AbiertaHacia,
   materiales: { frontal: MaterialMuro; posterior: MaterialMuro; izquierdo: MaterialMuro; derecho: MaterialMuro },
-  elementos: { frontal: ElementoMuro; posterior: ElementoMuro; izquierdo: ElementoMuro; derecho: ElementoMuro }
+  elementos: { frontal: ElementoMuro; posterior: ElementoMuro; izquierdo: ElementoMuro; derecho: ElementoMuro },
+  sueltos?: readonly ElementoEnMuro[]
 ): MuroDescriptor[] {
   const muros: Omit<MuroDescriptor, 'piezas'>[] = [
     { nombre: 'frontal', visible: true, material: materiales.frontal, elemento: elementos.frontal, a: { x: limites.x0, y: 0 }, b: { x: limites.x1, y: 0 } },
@@ -447,7 +506,13 @@ function construirMuros(
       b: { x: sala.anchoM, y: limites.y1 },
     },
   ];
-  return muros.map((m) => ({ ...m, piezas: piezasDeMuro(m, sala, limites) }));
+  if (!sueltos) return muros.map((m) => ({ ...m, piezas: piezasDeMuro(m, sala, limites) }));
+  // Sala 3D: `elementoMuro*` es sólo lo que cubre el muro; un valor viejo que
+  // no lo cubre ya pasó a la lista (`leerConfigurador`) y no se dibuja dos veces.
+  return muros.map((m) => {
+    const cubierta = esCubierta(m.elemento) ? m.elemento : 'liso';
+    return { ...m, elemento: cubierta, piezas: [...piezasDeMuro({ ...m, elemento: cubierta }, sala, limites), ...piezasDeElementos(sueltos, m, limites.altoM)] };
+  });
 }
 
 export function construirDisposicionVisual(
@@ -473,6 +538,14 @@ export function construirDisposicionVisual(
     alfombra?: boolean;
     giroParlantes?: GiroParlantes;
     giroParlantesGrados?: number;
+    /** Sólo la sala 3D: lo que se cuelga o se apoya en los muros, varios por
+     * muro. Sin la lista, un valor por muro (`elementoMuro*`), como en la
+     * vista simple. */
+    elementos?: readonly ElementoEnMuro[];
+    /** Sólo la sala 3D: sin `subwoofers`, no se dibuja ninguno (ni silueta). */
+    subwoofers?: CantidadSubwoofers;
+    tamanoSubwoofer?: TamanoSubwoofer;
+    ubicacionSubwoofers?: UbicacionSubwoofers;
   },
   parlanteIzqElegido: { presente: boolean; forma: FormaParlante },
   parlanteDerElegido: { presente: boolean; forma: FormaParlante },
@@ -482,7 +555,9 @@ export function construirDisposicionVisual(
    * streamer/DAC siguen el mismo offset en X relativo a este punto. */
   rackPosicion?: Punto,
   /** Posición de la mesa; sin ella, el ancla fija de siempre. */
-  mesaPosicion?: Punto
+  mesaPosicion?: Punto,
+  /** Subwoofers movidos a mano; sin ellos, `subwooferPorDefecto`. */
+  subPosiciones?: { sub1?: Punto; sub2?: Punto }
 ): DisposicionVisualSala3d {
   const limites = limitesDeSala(sala, estadoSala.abiertaHacia, estadoSala.tamanoAperturaM);
   const muros = construirMuros(
@@ -490,7 +565,8 @@ export function construirDisposicionVisual(
     limites,
     estadoSala.abiertaHacia,
     { frontal: estadoSala.muroFrontal, posterior: estadoSala.muroPosterior, izquierdo: estadoSala.muroIzquierdo, derecho: estadoSala.muroDerecho },
-    { frontal: estadoSala.elementoMuroFrontal, posterior: estadoSala.elementoMuroPosterior, izquierdo: estadoSala.elementoMuroIzquierdo, derecho: estadoSala.elementoMuroDerecho }
+    { frontal: estadoSala.elementoMuroFrontal, posterior: estadoSala.elementoMuroPosterior, izquierdo: estadoSala.elementoMuroIzquierdo, derecho: estadoSala.elementoMuroDerecho },
+    estadoSala.elementos
   );
 
   // Parlantes sobre el mueble: los equipos van en ese mismo mueble, entre
@@ -511,6 +587,14 @@ export function construirDisposicionVisual(
   const dirRack = mueble.visible ? { x: ux, y: uy } : { x: 1, y: 0 };
   const mesa = clampEnLimites(mesaPosicion ?? mesaPorDefecto(sala, estadoSala.abiertaHacia, estadoSala.tamanoAperturaM), limites, MARGEN_MESA_M);
 
+  const cantidad = estadoSala.subwoofers;
+  const ubicacion = estadoSala.ubicacionSubwoofers ?? 'lados';
+  const subwoofers = {
+    tamano: estadoSala.tamanoSubwoofer ?? 'chico',
+    sub1: subwooferVisual(sala, subPosiciones?.sub1 ?? subwooferPorDefecto(sala, ubicacion, 'sub1'), cantidad === 'uno' || cantidad === 'dos', cantidad !== undefined),
+    sub2: subwooferVisual(sala, subPosiciones?.sub2 ?? subwooferPorDefecto(sala, ubicacion, 'sub2'), cantidad === 'dos', cantidad === 'dos'),
+  };
+
   return {
     limites,
     muros,
@@ -528,7 +612,21 @@ export function construirDisposicionVisual(
     alturaEscuchaM: disposicion.alturaM,
     giro: giroParlantesRad(izq, der, disposicion.puntoDulce, estadoSala.giroParlantes ?? 'asiento', estadoSala.giroParlantesGrados ?? 0),
     alfombra: alfombraDe(izq, der, disposicion.puntoDulce, sala.anchoM, estadoSala.alfombra ?? true, estadoSala.piso),
+    subwoofers,
   };
+}
+
+/** Color de un punto del mapa de graves (`graves.ts` del motor), el de la
+ * maqueta: naranja si ahí hay más grave que el promedio de la sala, azul si
+ * hay menos; la opacidad crece con la diferencia hasta ±5 dB. [r, g, b, a],
+ * de 0 a 255. */
+export const DB_SATURACION_MAPA_GRAVES = 5;
+const NARANJA_GRAVES = [236, 84, 36] as const;
+const AZUL_GRAVES = [40, 112, 214] as const;
+export function colorMapaGraves(db: number): [number, number, number, number] {
+  const u = Math.min(1, Math.abs(db) / DB_SATURACION_MAPA_GRAVES);
+  const [r, g, b] = db > 0 ? NARANJA_GRAVES : AZUL_GRAVES;
+  return [r, g, b, Math.round(70 + u * 175)];
 }
 
 export { FORMA_PARLANTE_POR_DEFECTO, FORMA_AMPLIFICADOR_POR_DEFECTO, FORMA_FUENTE_POR_DEFECTO };

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { modeloListaResultados, modeloEstadoBusqueda, modeloPanelManual, modeloBuscando } from './resultadosBusqueda.ts';
 import { construirParlanteWeb } from '../../../../packages/buscador/src/buscador.ts';
 import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
+import { es } from '../idioma/es.ts';
+import { en } from '../idioma/en.ts';
 
 test('modeloListaResultados: lista vacía devuelve string vacío, nunca un contenedor sin filas', () => {
   assert.equal(modeloListaResultados([], 'spk', 'es', false), '');
@@ -126,10 +128,25 @@ test('modeloPanelManual: streamer/dac no piden ningún campo numérico — sólo
 test('modeloPanelManual sin «Avisar al sitio» (la sala 3D no tiene ese formulario): streamer/DAC conservan «usar sin datos»', () => {
   const spk = modeloPanelManual('spk', 'es', false);
   assert.ok(!spk.includes('manual-solicitar-alta'), spk);
-  assert.ok(spk.includes('manual-intro'), 'el aviso de que no se encontró sigue ahí');
+  assert.ok(spk.includes('manual-intro'), 'queda un texto con lo que se puede hacer');
   const dac = modeloPanelManual('dac', 'es', false);
   assert.ok(dac.includes('manual-usar-sin-datos'));
   assert.ok(!dac.includes('manual-solicitar-alta'));
+});
+test('modeloPanelManual sin «Avisar al sitio»: el texto de parlante y amplificador NUNCA promete avisar al sitio — no hay botón para hacerlo', () => {
+  for (const k of ['spk', 'amp'] as const) {
+    const textoEs = modeloPanelManual(k, 'es', false);
+    const textoEn = modeloPanelManual(k, 'en', false);
+    assert.ok(!/avis/i.test(textoEs), `promete avisar sin botón: ${textoEs}`);
+    assert.ok(!/let the site know/i.test(textoEn), `promises to notify without a button: ${textoEn}`);
+    // Y no repite el aviso de la línea de estado («no se pudieron obtener…»):
+    // el estado dice qué pasó; este texto, qué se puede hacer.
+    assert.ok(!/no se pudieron obtener/i.test(textoEs), textoEs);
+  }
+});
+test('el aviso «no disponible» no promete ingresar datos a mano: parlante y amplificador nunca piden números', () => {
+  assert.ok(!/a mano/i.test(es.config.buscarEstadoNoDisponible), es.config.buscarEstadoNoDisponible);
+  assert.ok(!/by hand/i.test(en.config.buscarEstadoNoDisponible), en.config.buscarEstadoNoDisponible);
 });
 
 test('modeloListaResultados con etiquetas: cada fila lleva las suyas, con su tono; sin etiquetas, nada', () => {

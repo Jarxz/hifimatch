@@ -25,7 +25,7 @@ import type { ResultadoPuenteImpedancias, ResultadoRecorridoVolumen } from '../.
 import { evaluarModos, evaluarNuloEscucha, evaluarAcoplamientoModal, techoModosDesdeSchroeder } from '../../../../packages/engine/src/modos.ts';
 import { evaluarReverberacion } from '../../../../packages/engine/src/reverberacion.ts';
 import type { Materiales } from '../../../../packages/engine/src/reverberacion.ts';
-import { evaluarFiltroPeine, evaluarAsimetria, evaluarAnguloEscucha } from '../../../../packages/engine/src/colocacion.ts';
+import { evaluarFiltroPeine, evaluarAsimetria, evaluarAnguloEscucha, evaluarAsientoMuroTrasero } from '../../../../packages/engine/src/colocacion.ts';
 import type { Genero } from '../../../../packages/engine/src/genero.ts';
 import { calcularVeredicto } from '../../../../packages/engine/src/veredicto.ts';
 import type { ParlanteCat, AmplificadorCat, FuenteCat } from '../../../../packages/data/src/tipos-catalogo.ts';
@@ -126,6 +126,9 @@ export interface SnapshotAnalisis {
   resAcoplamiento: ReturnType<typeof evaluarAcoplamientoModal>;
   mModos: ReturnType<typeof modeloModos>;
   resFiltroPeine: ReturnType<typeof evaluarFiltroPeine>;
+  /** Asiento y muro de atrás (0,8 m, criterio del sitio): depende de
+   * `disposicion.puntoDulce.y`; se muestra dentro de `mFiltroPeine`. */
+  resMuroTrasero: ReturnType<typeof evaluarAsientoMuroTrasero>;
   mFiltroPeine: ReturnType<typeof modeloFiltroPeine>;
   resAsimetria: ReturnType<typeof evaluarAsimetria>;
   resAngulo: ReturnType<typeof evaluarAnguloEscucha>;
@@ -285,7 +288,8 @@ export function construirSnapshot(
   // Filtro peine por reflexión y triángulo de escucha (asimetría + ángulo):
   // dependen de la disposición completa (parlantes Y punto dulce).
   const resFiltroPeine = evaluarFiltroPeine(disposicion, a.materiales);
-  const mFiltroPeine = modeloFiltroPeine(resFiltroPeine, idioma);
+  const resMuroTrasero = evaluarAsientoMuroTrasero(a.sala, disposicion.puntoDulce.y, a.materiales.muroPosterior);
+  const mFiltroPeine = modeloFiltroPeine(resFiltroPeine, idioma, resMuroTrasero);
   const filtroPeineSeveridad: 'ok' | 'warn' = resFiltroPeine.some((r) => r.severidad === 'warn') ? 'warn' : 'ok';
 
   const resAsimetria = evaluarAsimetria(disposicion);
@@ -310,6 +314,7 @@ export function construirSnapshot(
     filtroPeine: filtroPeineSeveridad,
     asimetria: asimetriaSeveridad,
     anguloEscucha: resAngulo.severidad,
+    asientoMuroTrasero: resMuroTrasero.severidad,
   });
   const mVeredicto = modeloVeredicto(
     veredicto,
@@ -395,6 +400,7 @@ export function construirSnapshot(
     resAcoplamiento,
     mModos,
     resFiltroPeine,
+    resMuroTrasero,
     mFiltroPeine,
     resAsimetria,
     resAngulo,

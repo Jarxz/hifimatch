@@ -58,6 +58,9 @@ export interface EntradaVeredicto {
   /** Ángulo del triángulo de escucha contra la convención de 60°
    * (`colocacion.ts`, `evaluarAnguloEscucha`). */
   anguloEscucha: 'ok' | 'warn';
+  /** Asiento a más de 0,8 m del muro de atrás (criterio del sitio para una
+   * sala de casa; `colocacion.ts`, `evaluarAsientoMuroTrasero`). Nunca `alert`. */
+  asientoMuroTrasero: 'ok' | 'warn';
 }
 
 export interface ResultadoVeredicto {
@@ -81,10 +84,10 @@ export function calcularVeredicto(e: EntradaVeredicto): ResultadoVeredicto {
 
   // reverberacion casi siempre 'sin-datos' (ver SeveridadSala) — se excluye
   // igual que cualquier otro componente sin dato, nunca arrastra el grupo.
-  // Los otros cinco (modos, acoplamientoModal, filtroPeine, asimetria,
-  // anguloEscucha) siempre tienen valor ('ok'|'warn'), así que valoresSala
-  // nunca queda vacío: "Sala" nunca es 'sin-datos'.
-  const valoresSala = sinFaltantes(e.modos, e.reverberacion, e.acoplamientoModal, e.filtroPeine, e.asimetria, e.anguloEscucha) as Array<'ok' | 'warn'>;
+  // Los otros seis (modos, acoplamientoModal, filtroPeine, asimetria,
+  // anguloEscucha, asientoMuroTrasero) siempre tienen valor ('ok'|'warn'),
+  // así que valoresSala nunca queda vacío: "Sala" nunca es 'sin-datos'.
+  const valoresSala = sinFaltantes(e.modos, e.reverberacion, e.acoplamientoModal, e.filtroPeine, e.asimetria, e.anguloEscucha, e.asientoMuroTrasero) as Array<'ok' | 'warn'>;
   const sala: 'ok' | 'warn' = valoresSala.length > 0 ? (peorSeveridad(...valoresSala) as 'ok' | 'warn') : 'ok';
 
   const grupos = acopleElectrico === 'sin-datos' ? [e.potencia, sala] : [e.potencia, acopleElectrico, sala];

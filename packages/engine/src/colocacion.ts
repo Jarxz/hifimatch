@@ -24,9 +24,9 @@
  * pregunta acotada, se verifica escuchando o midiendo.
  */
 import { VELOCIDAD_SONIDO_MS } from './unidades.ts';
-import type { DisposicionSala } from './sala.ts';
+import type { DisposicionSala, Sala } from './sala.ts';
 import { ABSORCION_MURO_BANDAS, ABSORCION_PISO_BANDAS, ABSORCION_TECHO_BANDAS, BANDAS_HZ } from './reverberacion.ts';
-import type { Materiales } from './reverberacion.ts';
+import type { MaterialMuro, Materiales } from './reverberacion.ts';
 
 // ---------------------------------------------------------------------
 // Filtro peine por reflexión (Cambio 3)
@@ -226,4 +226,62 @@ export function evaluarAnguloEscucha(disposicion: DisposicionSala): ResultadoAng
     severidad = 'ok';
   }
   return { anguloGrados: angulo, anguloConvencionGrados: ANGULO_ESCUCHA_CONVENCION_GRADOS, severidad, codigo };
+}
+
+// ---------------------------------------------------------------------
+// Asiento y muro de atrás (distancia mínima de la cabeza al muro)
+// ---------------------------------------------------------------------
+
+/** Distancia mínima del asiento (centro de la cabeza) al muro de atrás:
+ * más de 0,8 m. Es criterio del sitio, pensado para una sala de casa
+ * (decisión del dueño, 2026-12-27; ADR-015): la norma de estéreo pide más
+ * (`DISTANCIA_IDEAL_MURO_TRASERO_M`) y ITU-R BS.1116-3 no fija distancia.
+ * El aviso es sólo geometría (no mira el material: a frecuencias graves un
+ * panel apenas absorbe). La frecuencia del primer nulo del rebote no se
+ * calcula aquí: es la entrada `trasera` de `evaluarFiltroPeine`, con la
+ * posición real de cada parlante. */
+export const DISTANCIA_MIN_MURO_TRASERO_M = 0.8;
+
+/** El ideal de una sala de escucha profesional, que se cita junto al
+ * criterio: EBU Tech 3276, 2.ª ed. (1998), Apéndice 1, §1: «All listening
+ * positions should be situated at least 1.5 m from the side walls and the
+ * back wall of the room». No dispara ningún aviso: en una casa o un
+ * departamento casi nunca se logra (el dueño, 2026-12-27). */
+export const DISTANCIA_IDEAL_MURO_TRASERO_M = 1.5;
+
+/** El criterio pide MÁS de 0,8 m: a 0,80 m exactos no se cumple. La
+ * tolerancia absorbe el error de coma flotante al restar decimales
+ * (3,2 − 2,4 da 0,8000000000000003). */
+const TOLERANCIA_DISTANCIA_M = 1e-9;
+
+export type CodigoAsientoMuroTrasero = 'asiento-lejos-muro-trasero' | 'asiento-cerca-muro-trasero' | 'sin-muro-trasero';
+
+export interface ResultadoAsientoMuroTrasero {
+  /** Del punto de escucha al muro de atrás: `largoM − escuchaYM`. */
+  distanciaM: number;
+  /** El mínimo que usa el aviso (`DISTANCIA_MIN_MURO_TRASERO_M`). */
+  umbralM: number;
+  /** El ideal de la norma, sólo para citarlo (`DISTANCIA_IDEAL_MURO_TRASERO_M`). */
+  idealM: number;
+  /** La capa del umbral: la distancia es geometría, la cifra es criterio. */
+  capaUmbral: 'criterio-editorial';
+  /** Techo `warn`, nunca `alert` (reglas de sala): se verifica midiendo. */
+  severidad: 'ok' | 'warn';
+  codigo: CodigoAsientoMuroTrasero;
+}
+
+/** `escuchaYM` es la profundidad del punto de escucha (`DisposicionSala.
+ * puntoDulce.y`). Con el muro de atrás en `vacio` (la abertura usada en el
+ * cálculo) no hay muro y el aviso no aplica. */
+export function evaluarAsientoMuroTrasero(sala: Sala, escuchaYM: number, muroPosterior: MaterialMuro): ResultadoAsientoMuroTrasero {
+  const distanciaM = sala.largoM - escuchaYM;
+  const base = {
+    distanciaM,
+    umbralM: DISTANCIA_MIN_MURO_TRASERO_M,
+    idealM: DISTANCIA_IDEAL_MURO_TRASERO_M,
+    capaUmbral: 'criterio-editorial' as const,
+  };
+  if (muroPosterior === 'vacio') return { ...base, severidad: 'ok', codigo: 'sin-muro-trasero' };
+  const cerca = distanciaM <= base.umbralM + TOLERANCIA_DISTANCIA_M;
+  return { ...base, severidad: cerca ? 'warn' : 'ok', codigo: cerca ? 'asiento-cerca-muro-trasero' : 'asiento-lejos-muro-trasero' };
 }

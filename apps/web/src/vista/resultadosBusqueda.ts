@@ -111,7 +111,8 @@ export function modeloBuscando(idioma: Idioma): string {
  * automático, sólo declara que faltan esos dos campos opcionales.
  *
  * `conAvisar` (por defecto `true`): la sala 3D no tiene el formulario de
- * contacto de la vista simple, así que ahí el botón no se ofrece.
+ * contacto de la vista simple, así que ahí el botón no se ofrece — y el
+ * texto de parlante/amplificador tampoco lo promete (`buscarSinResultadoSinAvisar`).
  */
 export function modeloPanelManual(categoria: CategoriaLocal, idioma: Idioma, conAvisar = true): string {
   const t = textosDe(idioma).config;
@@ -121,5 +122,6 @@ export function modeloPanelManual(categoria: CategoriaLocal, idioma: Idioma, con
   if (categoria === 'streamer' || categoria === 'dac') {
     return `<div class="manual-form">` + `<p class="manual-intro">${t.buscarManualIntroFuente}</p>` + acciones(`<button type="button" class="cta-sec manual-usar-sin-datos">${t.buscarManualUsarSinDatos}</button>`) + `</div>`;
   }
-  return `<div class="manual-form">` + `<p class="manual-intro">${t.buscarSinResultadoIntro}</p>` + acciones('') + `</div>`;
+  const intro = conAvisar ? t.buscarSinResultadoIntro : t.buscarSinResultadoSinAvisar;
+  return `<div class="manual-form">` + `<p class="manual-intro">${intro}</p>` + acciones('') + `</div>`;
 }

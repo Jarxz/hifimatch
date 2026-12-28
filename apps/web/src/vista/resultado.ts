@@ -23,7 +23,7 @@ import { TECHO_AGRUPAMIENTO_HZ, UMBRAL_AGRUPAMIENTO, UMBRAL_AGRUPAMIENTO_EXACTO,
 import type { ResultadoReverberacion, Materiales, MaterialMuro, MaterialPiso, MaterialTecho } from '../../../../packages/engine/src/reverberacion.ts';
 import { ABSORCION_MURO_BANDAS, ABSORCION_PISO_BANDAS, ABSORCION_TECHO_BANDAS } from '../../../../packages/engine/src/reverberacion.ts';
 import type { ResultadoVeredicto } from '../../../../packages/engine/src/veredicto.ts';
-import type { ResultadoFiltroPeine, ResultadoAsimetria, ResultadoAnguloEscucha, NombreReflexion } from '../../../../packages/engine/src/colocacion.ts';
+import type { ResultadoFiltroPeine, ResultadoAsimetria, ResultadoAnguloEscucha, ResultadoAsientoMuroTrasero, NombreReflexion } from '../../../../packages/engine/src/colocacion.ts';
 import { FILTRO_PEINE_RANGO_MIN_HZ, FILTRO_PEINE_RANGO_MAX_HZ, FILTRO_PEINE_ALPHA_REFLECTANTE_MAX, ASIMETRIA_UMBRAL_M, ANGULO_ESCUCHA_MIN_GRADOS, ANGULO_ESCUCHA_MAX_GRADOS } from '../../../../packages/engine/src/colocacion.ts';
 import type { DisposicionSala, Sala } from '../../../../packages/engine/src/sala.ts';
 import type { ParlanteCat, AmplificadorCat, FuenteCat } from '../../../../packages/data/src/tipos-catalogo.ts';
@@ -711,15 +711,48 @@ const ORDEN_REFLEXIONES: NombreReflexion[] = ['frontal', 'lateral', 'trasera', '
  * fila — el resto vive detrás de "Ver las diez", nunca se pierde. */
 const TOP_N_FILTRO_PEINE = 3;
 
-export function modeloFiltroPeine(resultados: ResultadoFiltroPeine[], idioma: Idioma): ModeloTarjetaFiltroPeine {
+/** El primer nulo de los dos rebotes traseros (uno por parlante), ya
+ * formateado: un valor si coinciden al hertz; si no, el rango, sin elegir
+ * uno. `null` con geometría degenerada. */
+function nuloTraseroTexto(resultados: ResultadoFiltroPeine[], idioma: Idioma): string | null {
+  const hz = [...new Set(resultados.filter((r) => r.reflexion === 'trasera' && Number.isFinite(r.primerNuloHz)).map((r) => Math.round(r.primerNuloHz)))].sort((a, b) => a - b);
+  if (hz.length === 0) return null;
+  const f = (v: number): string => num(v, 0, idioma);
+  return hz.length === 1 ? f(hz[0]!) : `${f(hz[0]!)}–${f(hz[hz.length - 1]!)}`;
+}
+
+/** El aviso del asiento cerca del muro de atrás; `null` si no corresponde.
+ * Lo muestran igual la tarjeta de reflexiones y «Ver el sonido» de la sala 3D. */
+export function avisoMuroTraseroHtml(resultados: ResultadoFiltroPeine[], muro: ResultadoAsientoMuroTrasero, idioma: Idioma): string | null {
+  if (muro.severidad !== 'warn') return null;
+  const t = textosDe(idioma).motor.filtroPeine;
+  const distancia = num(muro.distanciaM, 2, idioma);
+  const umbral = num(muro.umbralM, 1, idioma);
+  const ideal = num(muro.idealM, 1, idioma);
+  const nulo = nuloTraseroTexto(resultados, idioma);
+  return nulo ? t.avisoMuroTrasero({ distancia, umbral, ideal, nulo }) : t.avisoMuroTraseroSinNulo({ distancia, umbral, ideal });
+}
+
+/** `muroTrasero` (opcional, `evaluarAsientoMuroTrasero`): el asiento contra
+ * el muro de atrás va en esta tarjeta porque es el mismo rebote de la fila
+ * «Trasera»; sin él, la tarjeta es la de siempre. */
+export function modeloFiltroPeine(resultados: ResultadoFiltroPeine[], idioma: Idioma, muroTrasero?: ResultadoAsientoMuroTrasero): ModeloTarjetaFiltroPeine {
   const t = textosDe(idioma).motor.filtroPeine;
   const nombreReflexion = t.nombreReflexion;
 
   const conAviso = resultados.filter((r) => r.severidad === 'warn');
-  const verdictoClase: ClaseVerdicto = conAviso.length > 0 ? 'warn' : 'ok';
-  const verdictoTexto = verdictoClase === 'warn' ? t.verdictoWarn : t.verdictoOk;
-  const simpleHtml = verdictoClase === 'warn' ? t.simpleWarn : t.simpleOk;
-  const textoHtml = verdictoClase === 'warn' ? t.textoWarn({ n: String(conAviso.length) }) : t.textoOk;
+  const hayPeine = conAviso.length > 0;
+  const hayMuro = muroTrasero?.severidad === 'warn';
+  const verdictoClase: ClaseVerdicto = hayPeine || hayMuro ? 'warn' : 'ok';
+  const verdictoTexto = hayPeine && hayMuro ? t.verdictoAmbos : hayPeine ? t.verdictoWarn : hayMuro ? t.verdictoMuroTrasero : t.verdictoOk;
+  const simpleHtml = hayPeine && hayMuro ? `${t.simpleWarn} ${t.simpleMuroTrasero}` : hayPeine ? t.simpleWarn : hayMuro ? t.simpleMuroTrasero : t.simpleOk;
+  const textoHtml = hayPeine ? t.textoWarn({ n: String(conAviso.length) }) : t.textoOk;
+  const umbral = muroTrasero ? num(muroTrasero.umbralM, 1, idioma) : '';
+  const ideal = muroTrasero ? num(muroTrasero.idealM, 1, idioma) : '';
+  const distancia = muroTrasero ? num(muroTrasero.distanciaM, 2, idioma) : '';
+  const lineaMuro = !muroTrasero
+    ? ''
+    : '<br>' + (muroTrasero.codigo === 'sin-muro-trasero' ? t.calcSinMuroTrasero : t.calcMuroTrasero({ distancia, umbral }));
 
   const filaHtml = (r: ResultadoFiltroPeine): string =>
     Number.isFinite(r.primerNuloHz)
@@ -742,17 +775,22 @@ export function modeloFiltroPeine(resultados: ResultadoFiltroPeine[], idioma: Id
     const porSeveridad = (a.severidad === 'warn' ? 0 : 1) - (b.severidad === 'warn' ? 0 : 1);
     return porSeveridad !== 0 ? porSeveridad : a.coeficienteAbsorcion - b.coeficienteAbsorcion;
   });
-  const calcHtml = conAviso.length === 0 ? t.sinNulos : ordenados.slice(0, TOP_N_FILTRO_PEINE).map(filaHtml).join('<br>');
-  const calcHtmlTodas = ORDEN_REFLEXIONES.flatMap((nombre) => resultados.filter((r) => r.reflexion === nombre).map(filaHtml)).join('<br>');
+  const calcHtml = (conAviso.length === 0 ? t.sinNulos : ordenados.slice(0, TOP_N_FILTRO_PEINE).map(filaHtml).join('<br>')) + lineaMuro;
+  const calcHtmlTodas = ORDEN_REFLEXIONES.flatMap((nombre) => resultados.filter((r) => r.reflexion === nombre).map(filaHtml)).join('<br>') + lineaMuro;
 
-  const avisoHtml =
-    conAviso.length > 0
-      ? conAviso
-          .map((r) => t.avisoFila({ nombre: `${nombreReflexion[r.reflexion]} (${r.canal === 'izq' ? t.canalIzq : t.canalDer})`, nuloHz: num(r.primerNuloHz, 0, idioma) }))
-          .join('<br>') +
+  const partesAviso: string[] = [];
+  if (hayPeine) {
+    partesAviso.push(
+      conAviso
+        .map((r) => t.avisoFila({ nombre: `${nombreReflexion[r.reflexion]} (${r.canal === 'izq' ? t.canalIzq : t.canalDer})`, nuloHz: num(r.primerNuloHz, 0, idioma) }))
+        .join('<br>') +
         '<br><br>' +
         t.sugerencia
-      : null;
+    );
+  }
+  const avisoMuro = muroTrasero ? avisoMuroTraseroHtml(resultados, muroTrasero, idioma) : null;
+  if (avisoMuro) partesAviso.push(avisoMuro);
+  const avisoHtml = partesAviso.length > 0 ? partesAviso.join('<br><br>') : null;
 
   return {
     verdictoClase,
@@ -762,11 +800,12 @@ export function modeloFiltroPeine(resultados: ResultadoFiltroPeine[], idioma: Id
     calcHtml,
     calcHtmlTodas,
     avisoHtml,
-    fuenteHtml: t.fuente({
-      rangoMin: String(FILTRO_PEINE_RANGO_MIN_HZ),
-      rangoMax: String(FILTRO_PEINE_RANGO_MAX_HZ),
-      alphaMax: num(FILTRO_PEINE_ALPHA_REFLECTANTE_MAX, 2, idioma),
-    }),
+    fuenteHtml:
+      t.fuente({
+        rangoMin: String(FILTRO_PEINE_RANGO_MIN_HZ),
+        rangoMax: String(FILTRO_PEINE_RANGO_MAX_HZ),
+        alphaMax: num(FILTRO_PEINE_ALPHA_REFLECTANTE_MAX, 2, idioma),
+      }) + (muroTrasero ? '<br>' + t.fuenteMuroTrasero({ umbral, ideal }) : ''),
   };
 }
 

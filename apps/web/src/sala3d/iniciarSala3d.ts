@@ -47,6 +47,15 @@ export interface CallbacksSala3d {
   onTocar(objetivo: ObjetivoArrastre): void;
   /** Un toque sin arrastre sobre un muro (o algo que cuelga de él). */
   onTocarSuperficie?(muro: MuroTocado): void;
+  /** Un elemento suelto del muro (ventana, cuadro…) arrastrado: `posM` es su
+   * centro a lo largo del muro en el marco de sala.ts (x en el muro de los
+   * parlantes y el del fondo, y en los laterales) y `alturaM` la del centro,
+   * con el desfase del agarre y SIN recortar. Sin este callback, los
+   * elementos no se agarran (sólo se tocan como parte del muro). */
+  onArrastrarElemento?(id: string, posM: number, alturaM: number): void;
+  onSoltarElemento?(id: string): void;
+  /** Un toque sin arrastre sobre un elemento suelto del muro. */
+  onTocarElemento?(id: string, muro: MuroTocado): void;
   /** Cualquier toque o rueda sobre la sala, antes de interpretarlo. */
   onInteraccion(): void;
 }
@@ -123,13 +132,27 @@ interface Salida {
 }
 
 interface Gesto {
-  tipo: 'objeto' | 'orbita' | 'desplazar';
+  tipo: 'objeto' | 'elemento' | 'orbita' | 'desplazar';
   objetivo: ObjetivoArrastre | null;
+  /** El elemento del muro agarrado; `sobreMuro` falso = el muro se veía de
+   * canto (en planta o rasante) y el elemento sigue al puntero sobre el piso
+   * sin cambiar de altura. */
+  elemento: { id: string; muro: MuroTocado; sobreMuro: boolean } | null;
+  /** Del punto agarrado al centro del objeto; en un elemento del muro, x a lo
+   * largo del muro e y en altura. */
   desfase: Punto;
   x0: number;
   y0: number;
   movido: number;
 }
+
+/** Lo que un `pointerdown` puede agarrar. */
+type Agarrable = { tipo: 'objeto'; objetivo: ObjetivoArrastre } | { tipo: 'elemento'; id: string; muro: MuroTocado };
+
+/** Bajo este coseno entre el rayo y la normal del muro (unos 12° del plano),
+ * el corte con la cara del muro salta mucho con poco movimiento: el elemento
+ * sigue al puntero sobre el piso. */
+const COS_MIN_MURO_DE_FRENTE = 0.2;
 
 function limitesIguales(a: LimitesSala, b: LimitesSala): boolean {
   return a.x0 === b.x0 && a.x1 === b.x1 && a.y0 === b.y0 && a.y1 === b.y1 && a.altoM === b.altoM;
@@ -480,6 +503,8 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
   raycaster.params.Line.threshold = 0.03;
   const planoSuelo = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const puntoSuelo = new THREE.Vector3();
+  const planoMuro = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+  const puntoMuro = new THREE.Vector3();
   const punteros = new Map<number, { x: number; y: number }>();
   let gesto: Gesto | null = null;
   let pellizco = 0;
@@ -497,16 +522,57 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     return true;
   }
 
-  /** Objeto arrastrable bajo el puntero: la marca `userData.arrastrable` de
-   * la primera malla visible tocada. */
-  function objetivoBajo(ev: PointerEvent): ObjetivoArrastre | null {
+  /** Lo que se puede agarrar bajo el puntero, lo primero visible a lo largo
+   * del rayo: un equipo o mueble (`userData.arrastrable`) o, si quien llama
+   * los mueve, un elemento suelto del muro (`userData.elementoMuro`, con el
+   * muro en `userData.superficie`). */
+  function agarrableBajo(ev: PointerEvent): Agarrable | null {
     raycaster.setFromCamera(ndc(ev), camaraActiva());
     for (const impacto of raycaster.intersectObjects(escena.grupo.children, true)) {
       if (!visibleEnCadena(impacto.object)) continue;
-      const marca = (impacto.object.userData as { arrastrable?: ObjetivoArrastre }).arrastrable;
-      if (marca) return marca;
+      const marca = impacto.object.userData as { arrastrable?: ObjetivoArrastre; elementoMuro?: string; superficie?: MuroTocado };
+      if (marca.arrastrable) return { tipo: 'objeto', objetivo: marca.arrastrable };
+      if (marca.elementoMuro && marca.superficie && cb.onArrastrarElemento) return { tipo: 'elemento', id: marca.elementoMuro, muro: marca.superficie };
     }
     return null;
+  }
+
+  /** El centro de un elemento suelto en el marco de sala.ts, tal como se
+   * dibuja ahora (`vActual`): a lo largo de su muro y en altura. */
+  function centroElemento(id: string): { posM: number; alturaM: number } | null {
+    for (const m of vActual.muros) {
+      const p = m.piezas.find((x) => x.id === id);
+      if (!p) continue;
+      const lateral = m.nombre === 'izquierdo' || m.nombre === 'derecho';
+      return { posM: (lateral ? m.a.y : m.a.x) + (p.u0 + p.u1) / 2, alturaM: (p.v0 + p.v1) / 2 };
+    }
+    return null;
+  }
+
+  /** ¿El muro se ve lo bastante de frente, desde este rayo, para seguir el
+   * puntero sobre su cara? En planta (o rasante) se ve de canto. */
+  function muroDeFrente(muro: MuroTocado): boolean {
+    if (modo === 'planta') return false;
+    const d = raycaster.ray.direction;
+    return Math.abs(muro === 'izquierdo' || muro === 'derecho' ? d.x : d.z) >= COS_MIN_MURO_DE_FRENTE;
+  }
+
+  /** Dónde cae el puntero para un elemento de `muro`: sobre la cara interior
+   * del muro (con altura) o, de canto, sobre el piso (`alturaM` null). */
+  function puntoParaElemento(ev: PointerEvent, muro: MuroTocado, sobreMuro: boolean): { posM: number; alturaM: number | null } | null {
+    const lateral = muro === 'izquierdo' || muro === 'derecho';
+    if (!sobreMuro) {
+      const p = puntoEnSuelo(ev);
+      return p ? { posM: lateral ? p.y : p.x, alturaM: null } : null;
+    }
+    const m = vActual.muros.find((x) => x.nombre === muro);
+    if (!m) return null;
+    raycaster.setFromCamera(ndc(ev), camaraActiva());
+    // La cara interior del muro pasa por su línea a–b (escenaSala3d.ts).
+    planoMuro.normal.set(lateral ? 1 : 0, 0, lateral ? 0 : 1);
+    planoMuro.constant = -(lateral ? m.a.x : m.a.y);
+    if (!raycaster.ray.intersectPlane(planoMuro, puntoMuro)) return null;
+    return { posM: lateral ? puntoMuro.z : puntoMuro.x, alturaM: puntoMuro.y };
   }
 
   /** El muro bajo el puntero: la primera malla visible tocada que no sea una
@@ -537,6 +603,10 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
         return vActual.amplificador.posicion;
       case 'mesa':
         return vActual.mesa.posicion;
+      case 'sub1':
+        return vActual.subwoofers.sub1.posicion;
+      case 'sub2':
+        return vActual.subwoofers.sub2.posicion;
     }
   }
 
@@ -556,31 +626,45 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     if (punteros.size >= 2) {
       // Dos dedos: desplazar y acercar. Un arrastre en curso termina aquí.
       if (gesto?.tipo === 'objeto' && gesto.objetivo && gesto.movido >= UMBRAL_TOQUE_PX) cb.onSoltar(gesto.objetivo);
+      if (gesto?.tipo === 'elemento' && gesto.elemento && gesto.movido >= UMBRAL_TOQUE_PX) cb.onSoltarElemento?.(gesto.elemento.id);
       gesto = null;
       const [a, b] = [...punteros.values()] as [{ x: number; y: number }, { x: number; y: number }];
       pellizco = Math.hypot(a.x - b.x, a.y - b.y);
       centroDedos = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       return;
     }
-    const objetivo = ev.button === 0 && !ev.shiftKey ? objetivoBajo(ev) : null;
-    if (objetivo) {
+    const agarre = ev.button === 0 && !ev.shiftKey ? agarrableBajo(ev) : null;
+    if (agarre?.tipo === 'objeto') {
+      const objetivo = agarre.objetivo;
       const p = puntoEnSuelo(ev);
       const pos = posicionDe(objetivo);
-      gesto = { tipo: 'objeto', objetivo, desfase: p ? { x: pos.x - p.x, y: pos.y - p.y } : { x: 0, y: 0 }, x0: ev.clientX, y0: ev.clientY, movido: 0 };
+      gesto = { tipo: 'objeto', objetivo, elemento: null, desfase: p ? { x: pos.x - p.x, y: pos.y - p.y } : { x: 0, y: 0 }, x0: ev.clientX, y0: ev.clientY, movido: 0 };
+      el.canvas.style.cursor = 'grabbing';
+      ev.preventDefault();
+      return;
+    }
+    const centro = agarre?.tipo === 'elemento' ? centroElemento(agarre.id) : null;
+    if (agarre?.tipo === 'elemento' && centro) {
+      // El rayo quedó puesto por `agarrableBajo`: se decide una vez, al agarrar,
+      // si el elemento sigue al puntero sobre el muro o sobre el piso.
+      const sobreMuro = muroDeFrente(agarre.muro);
+      const p = puntoParaElemento(ev, agarre.muro, sobreMuro);
+      const desfase = p ? { x: centro.posM - p.posM, y: p.alturaM === null ? 0 : centro.alturaM - p.alturaM } : { x: 0, y: 0 };
+      gesto = { tipo: 'elemento', objetivo: null, elemento: { id: agarre.id, muro: agarre.muro, sobreMuro }, desfase, x0: ev.clientX, y0: ev.clientY, movido: 0 };
       el.canvas.style.cursor = 'grabbing';
       ev.preventDefault();
       return;
     }
     // Fondo: gira en 3D y desplaza en planta; botón derecho o Mayús, desplaza.
     const desplaza = ev.button === 2 || ev.shiftKey || modo === 'planta';
-    gesto = { tipo: desplaza ? 'desplazar' : 'orbita', objetivo: null, desfase: { x: 0, y: 0 }, x0: ev.clientX, y0: ev.clientY, movido: 0 };
+    gesto = { tipo: desplaza ? 'desplazar' : 'orbita', objetivo: null, elemento: null, desfase: { x: 0, y: 0 }, x0: ev.clientX, y0: ev.clientY, movido: 0 };
   }
 
   function onMove(ev: PointerEvent): void {
     const previo = punteros.get(ev.pointerId);
     if (!previo) {
       // Sin botón apretado: sólo la señal de qué se puede agarrar.
-      el.canvas.style.cursor = objetivoBajo(ev) ? 'grab' : '';
+      el.canvas.style.cursor = agarrableBajo(ev) ? 'grab' : '';
       return;
     }
     const dx = ev.clientX - previo.x;
@@ -605,6 +689,16 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
       if (p) cb.onArrastrar(gesto.objetivo, { x: p.x + gesto.desfase.x, y: p.y + gesto.desfase.y });
       return;
     }
+    if (gesto.tipo === 'elemento') {
+      const g = gesto.elemento;
+      if (gesto.movido < UMBRAL_TOQUE_PX || !g || !cb.onArrastrarElemento) return;
+      const p = puntoParaElemento(ev, g.muro, g.sobreMuro);
+      const c = centroElemento(g.id);
+      if (!p || !c) return;
+      // De canto, la altura no cambia.
+      cb.onArrastrarElemento(g.id, p.posM + gesto.desfase.x, p.alturaM === null ? c.alturaM : p.alturaM + gesto.desfase.y);
+      return;
+    }
     if (gesto.tipo === 'desplazar') {
       desplazar(dx, dy);
       return;
@@ -624,6 +718,12 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     if (!gesto) return;
     const g = gesto;
     gesto = null;
+    if (g.tipo === 'elemento' && g.elemento) {
+      el.canvas.style.cursor = '';
+      if (g.movido >= UMBRAL_TOQUE_PX) cb.onSoltarElemento?.(g.elemento.id);
+      else if (!cancelado) cb.onTocarElemento?.(g.elemento.id, g.elemento.muro);
+      return;
+    }
     if (g.tipo !== 'objeto' || !g.objetivo) {
       // Un toque en el fondo, sin girar ni desplazar: ¿cayó en un muro?
       if (!cancelado && g.movido < UMBRAL_TOQUE_PX && cb.onTocarSuperficie) {
@@ -717,8 +817,9 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     }
     if (cambio && animar) {
       for (const slot of cambio.entran) {
-        const desfase = slot === 'parlanteDer' && cambio.entran.includes('parlanteIzq') ? DESFASE_PARLANTES_S : 0;
-        entradas.set(slot, ahora + desfase * 1000);
+        // El segundo de un par (parlantes o subwoofers) cae un poco después.
+        const segundo = (slot === 'parlanteDer' && cambio.entran.includes('parlanteIzq')) || (slot === 'sub2' && cambio.entran.includes('sub1'));
+        entradas.set(slot, ahora + (segundo ? DESFASE_PARLANTES_S : 0) * 1000);
       }
       if (cambio.enfocar) enfocar(cambio.enfocar);
     }

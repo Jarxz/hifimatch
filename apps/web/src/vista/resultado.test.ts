@@ -5,7 +5,8 @@ import { evaluarCarga } from '../../../../packages/engine/src/carga.ts';
 import { evaluarAmortiguamiento } from '../../../../packages/engine/src/amortiguamiento.ts';
 import { evaluarPuenteImpedancias, evaluarRecorridoVolumen } from '../../../../packages/engine/src/ganancia.ts';
 import { evaluarModos, evaluarModos3D, evaluarNuloEscucha, evaluarAcoplamientoModal, TECHO_MODOS_HZ } from '../../../../packages/engine/src/modos.ts';
-import { evaluarFiltroPeine, evaluarAsimetria, evaluarAnguloEscucha } from '../../../../packages/engine/src/colocacion.ts';
+import { evaluarFiltroPeine, evaluarAsimetria, evaluarAnguloEscucha, evaluarAsientoMuroTrasero } from '../../../../packages/engine/src/colocacion.ts';
+import type { ResultadoAsientoMuroTrasero, ResultadoFiltroPeine } from '../../../../packages/engine/src/colocacion.ts';
 import { calcularDisposicion, calcularDisposicionManual, calcularDisposicionAsientoManual } from '../../../../packages/engine/src/sala.ts';
 import type { Sala } from '../../../../packages/engine/src/sala.ts';
 import { evaluarReverberacion } from '../../../../packages/engine/src/reverberacion.ts';
@@ -731,6 +732,108 @@ test('modeloFiltroPeine en inglés: textos en inglés, sin mezclar idiomas', () 
   assert.match(m.calcHtml, /Floor/);
 });
 
+// ---- asiento y muro de atrás (criterio del sitio; ideal de EBU Tech 3276), dentro de la misma tarjeta ----
+
+const SALA_SITIO: Sala = { anchoM: 3.2, largoM: 3.2, altoM: 2.4 };
+/** Los 10 rebotes en "ok"; los dos traseros con su primer nulo en `nuloTraseroHz`. */
+function rebotesOk(nuloTraseroHz = 150): ResultadoFiltroPeine[] {
+  const nombres = ['frontal', 'frontal', 'lateral', 'lateral', 'trasera', 'trasera', 'piso', 'piso', 'techo', 'techo'] as const;
+  return nombres.map((reflexion, i) => ({
+    reflexion,
+    canal: (i % 2 === 0 ? 'izq' : 'der') as 'izq' | 'der',
+    deltaM: 2,
+    primerNuloHz: reflexion === 'trasera' ? nuloTraseroHz : 50,
+    primerRefuerzoHz: 100,
+    coeficienteAbsorcion: 0.5,
+    severidad: 'ok' as const,
+  }));
+}
+const MURO_CERCA: ResultadoAsientoMuroTrasero = {
+  distanciaM: 0.5,
+  umbralM: 0.8,
+  idealM: 1.5,
+  capaUmbral: 'criterio-editorial',
+  severidad: 'warn',
+  codigo: 'asiento-cerca-muro-trasero',
+};
+
+test('muro de atrás: con los 10 rebotes en "ok", el asiento cerca del muro pone la tarjeta en "warn" con su propio veredicto, distancia, criterio del sitio, ideal y nulo', () => {
+  const m = modeloFiltroPeine(rebotesOk(), 'es', MURO_CERCA);
+  assert.equal(m.verdictoClase, 'warn');
+  assert.equal(m.verdictoTexto, 'Asiento cerca del muro de atrás');
+  assert.ok(m.avisoHtml !== null);
+  assert.match(m.avisoHtml!, /0,50 m/);
+  assert.match(m.avisoHtml!, /más de 0,8 m/);
+  assert.match(m.avisoHtml!, /criterio del sitio/);
+  assert.match(m.avisoHtml!, /1,5 m o más/);
+  assert.match(m.avisoHtml!, /150 Hz/);
+  assert.match(m.avisoHtml!, /se verifica midiendo/);
+  assert.doesNotMatch(m.avisoHtml!, /tratar acústicamente esa superficie/); // sin la sugerencia del peine: ningún rebote del peine avisa
+  assert.match(m.calcHtml, /Asiento → muro de atrás: 0,50 m \(criterio del sitio: más de 0,8 m\)/);
+  assert.match(m.calcHtmlTodas, /Asiento → muro de atrás: 0,50 m/);
+  assert.match(m.fuenteHtml, /criterio del sitio/);
+  assert.match(m.fuenteHtml, /EBU Tech 3276 \(1998, Apéndice 1\) pide 1,5 m o más/);
+  assert.match(m.fuenteHtml, /ITU-R BS\.1116-3 no fija distancia/);
+  // El sitio es estéreo: CEDIA/CTA (cine en casa) no se cita (ficha `engine`).
+  assert.doesNotMatch(m.avisoHtml! + m.calcHtml + m.fuenteHtml, /CEDIA|RP22|la norma pide/);
+});
+
+test('muro de atrás: los dos rebotes traseros con distinto nulo se muestran como rango, sin elegir uno', () => {
+  const rebotes = rebotesOk().map((r) => (r.reflexion === 'trasera' && r.canal === 'der' ? { ...r, primerNuloHz: 162.4 } : r));
+  const m = modeloFiltroPeine(rebotes, 'es', MURO_CERCA);
+  assert.match(m.avisoHtml!, /150–162 Hz/);
+});
+
+test('muro de atrás: sala por defecto del sitio (3,2 × 3,2 m) con la ubicación automática → nulo de peine y asiento cerca a la vez', () => {
+  const disp = calcularDisposicion(SALA_SITIO);
+  const filtro = evaluarFiltroPeine(disp, MATERIALES_DEFECTO_SITIO);
+  const muro = evaluarAsientoMuroTrasero(SALA_SITIO, disp.puntoDulce.y, MATERIALES_DEFECTO_SITIO.muroPosterior);
+  const m = modeloFiltroPeine(filtro, 'es', muro);
+  assert.equal(muro.severidad, 'warn');
+  assert.equal(m.verdictoTexto, 'Nulo de peine y asiento cerca del muro');
+  assert.match(m.avisoHtml!, /tratar acústicamente esa superficie/); // la sugerencia del peine sigue
+  assert.match(m.avisoHtml!, /0,60 m/);
+  const traseros = filtro.filter((r) => r.reflexion === 'trasera').map((r) => Math.round(r.primerNuloHz));
+  assert.equal(new Set(traseros).size, 1); // asiento en el eje: los dos rebotes traseros iguales
+  assert.ok(m.avisoHtml!.includes(`${traseros[0]} Hz`), m.avisoHtml!);
+});
+
+test('muro de atrás lejos: la tarjeta conserva su veredicto y su aviso; sólo suma la línea de cálculo y la fuente', () => {
+  const lejos: ResultadoAsientoMuroTrasero = { ...MURO_CERCA, distanciaM: 1.87, severidad: 'ok', codigo: 'asiento-lejos-muro-trasero' };
+  const sin = modeloFiltroPeine(rebotesOk(), 'es');
+  const con = modeloFiltroPeine(rebotesOk(), 'es', lejos);
+  assert.equal(con.verdictoClase, 'ok');
+  assert.equal(con.verdictoTexto, sin.verdictoTexto);
+  assert.equal(con.avisoHtml, null);
+  assert.equal(con.simpleHtml, sin.simpleHtml);
+  assert.match(con.calcHtml, /Asiento → muro de atrás: 1,87 m/);
+  assert.match(con.fuenteHtml, /EBU Tech 3276/);
+  assert.doesNotMatch(con.fuenteHtml, /CEDIA|RP22/);
+});
+
+test('muro de atrás abierto ("vacio" en el cálculo): sin aviso y la línea de cálculo dice que no aplica', () => {
+  const abierto: ResultadoAsientoMuroTrasero = { ...MURO_CERCA, distanciaM: 0.4, severidad: 'ok', codigo: 'sin-muro-trasero' };
+  const m = modeloFiltroPeine(rebotesOk(), 'es', abierto);
+  assert.equal(m.verdictoClase, 'ok');
+  assert.equal(m.avisoHtml, null);
+  assert.match(m.calcHtml, /sin muro/);
+  assert.doesNotMatch(m.calcHtml, /0,40 m/);
+});
+
+test('muro de atrás en inglés: veredicto, aviso, cálculo y fuente en inglés, sin mezclar idiomas', () => {
+  const m = modeloFiltroPeine(rebotesOk(), 'en', MURO_CERCA);
+  assert.equal(m.verdictoTexto, 'Seat close to the back wall');
+  assert.match(m.avisoHtml!, /0\.50 m/);
+  assert.match(m.avisoHtml!, /more than 0\.8 m/);
+  assert.match(m.avisoHtml!, /site criterion/);
+  assert.match(m.avisoHtml!, /1\.5 m or more/);
+  assert.match(m.avisoHtml!, /150 Hz/);
+  assert.match(m.calcHtml, /Seat → back wall: 0\.50 m \(site criterion: more than 0\.8 m\)/);
+  assert.match(m.fuenteHtml, /EBU Tech 3276 \(1998, Appendix 1\) asks for 1\.5 m or more/);
+  assert.match(m.fuenteHtml, /ITU-R BS\.1116-3 sets no distance/);
+  assert.doesNotMatch(m.avisoHtml! + m.calcHtml + m.fuenteHtml, /muro|asiento|norma|criterio\b|CEDIA|RP22/); // «criterion» sí
+});
+
 // ---- triángulo de escucha: asimetría + ángulo (Cambio 4 + convención de 60°) ----
 
 test('modeloTrianguloEscucha: disposición automática → "ok", ángulo ≈45° declarado contra la convención de 60° (vector ya verificado: 45,24°)', () => {
@@ -1354,6 +1457,7 @@ function veredictoDe(datos: ReturnType<typeof datosDocumentoFixture>['datos']) {
     filtroPeine: 'ok',
     asimetria: 'ok',
     anguloEscucha: 'ok',
+    asientoMuroTrasero: 'ok',
   };
   return calcularVeredicto(entrada);
 }

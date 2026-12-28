@@ -94,3 +94,24 @@ test("la parte de sala sin equipos es la misma que usa el análisis completo (re
   assert.equal(sala.techoModosHz, a.techoModosHz);
   assert.deepEqual(sala.resModos, a.resModos);
 });
+
+test('asiento y muro de atrás: el snapshot trae la regla y entra al veredicto (sala por defecto del sitio, 3,2 × 3,2 m: el asiento automático queda a 0,6 m)', () => {
+  const sala = { anchoM: 3.2, largoM: 3.2, altoM: 2.4 };
+  const a = analizarCompartido({ ...BASE, sala }, 'es');
+  const s = construirSnapshot(a, calcularDisposicion(sala), false, 'mod', 'jazzvocal', 'es');
+  assert.ok(Math.abs(s.resMuroTrasero.distanciaM - 0.6) < 1e-9);
+  assert.equal(s.resMuroTrasero.severidad, 'warn');
+  assert.equal(s.veredicto.sala, 'warn');
+  assert.equal(s.mFiltroPeine.verdictoClase, 'warn');
+  // En una sala más honda el asiento automático queda lejos y la regla no avisa.
+  const lejos = construirSnapshot(analizarCompartido(BASE, 'es'), calcularDisposicion(SALA), false, 'mod', 'jazzvocal', 'es');
+  assert.equal(lejos.resMuroTrasero.severidad, 'ok');
+});
+
+test('asiento y muro de atrás: con el muro de atrás abierto en el cálculo («vacío»), no avisa', () => {
+  const sala = { anchoM: 3.2, largoM: 3.2, altoM: 2.4 };
+  const a = analizarCompartido({ ...BASE, sala, materiales: { ...MATERIALES, muroPosterior: 'vacio' } }, 'es');
+  const s = construirSnapshot(a, calcularDisposicion(sala), false, 'mod', 'jazzvocal', 'es');
+  assert.equal(s.resMuroTrasero.codigo, 'sin-muro-trasero');
+  assert.equal(s.resMuroTrasero.severidad, 'ok');
+});

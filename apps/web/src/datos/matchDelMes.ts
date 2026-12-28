@@ -36,7 +36,7 @@ import type { Sala } from '../../../../packages/engine/src/sala.ts';
 import { evaluarModos, evaluarNuloEscucha, evaluarAcoplamientoModal } from '../../../../packages/engine/src/modos.ts';
 import { evaluarReverberacion } from '../../../../packages/engine/src/reverberacion.ts';
 import type { Materiales } from '../../../../packages/engine/src/reverberacion.ts';
-import { evaluarFiltroPeine, evaluarAsimetria, evaluarAnguloEscucha } from '../../../../packages/engine/src/colocacion.ts';
+import { evaluarFiltroPeine, evaluarAsimetria, evaluarAnguloEscucha, evaluarAsientoMuroTrasero } from '../../../../packages/engine/src/colocacion.ts';
 import { evaluarPotencia } from '../../../../packages/engine/src/potencia.ts';
 import type { NivelEscucha } from '../../../../packages/engine/src/potencia.ts';
 import { evaluarCarga } from '../../../../packages/engine/src/carga.ts';
@@ -92,7 +92,7 @@ function aceptable(s: Severidad): boolean {
 interface BundleSala {
   disp: ReturnType<typeof calcularDisposicion>;
   dimensionMayorSalaM: number;
-  entradaSala: Pick<EntradaVeredicto, 'modos' | 'reverberacion' | 'acoplamientoModal' | 'filtroPeine' | 'asimetria' | 'anguloEscucha'>;
+  entradaSala: Pick<EntradaVeredicto, 'modos' | 'reverberacion' | 'acoplamientoModal' | 'filtroPeine' | 'asimetria' | 'anguloEscucha' | 'asientoMuroTrasero'>;
 }
 
 function calcularBundleSala(): BundleSala {
@@ -121,6 +121,7 @@ function calcularBundleSala(): BundleSala {
   const asimetria: 'ok' | 'warn' = resAsim.some((a) => a.severidad === 'warn') ? 'warn' : 'ok';
 
   const resAngulo = evaluarAnguloEscucha(disp);
+  const resMuroTrasero = evaluarAsientoMuroTrasero(SALA_REFERENCIA, disp.puntoDulce.y, MATERIALES_REFERENCIA.muroPosterior);
 
   return {
     disp,
@@ -132,6 +133,7 @@ function calcularBundleSala(): BundleSala {
       filtroPeine,
       anguloEscucha: resAngulo.severidad,
       asimetria,
+      asientoMuroTrasero: resMuroTrasero.severidad,
     },
   };
 }

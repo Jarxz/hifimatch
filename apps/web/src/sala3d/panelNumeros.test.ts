@@ -84,3 +84,20 @@ test('sin parlantes y amplificador: sólo las cifras de la sala, y dice cuándo 
   assert.ok(html.includes(en.sala3d.numerosSinEquipos));
   assert.doesNotMatch(html, /<details/);
 });
+
+test('la distancia del asiento al muro de atrás va entre las cifras, con o sin equipos y en los dos idiomas', () => {
+  const e = conCambios(BASE, { W: 3.2, L: 3.2 }); // la ubicación automática deja el asiento a 0,6 m
+  for (const conEquipos of [false, true]) {
+    const html = modeloSeccionNumeros(entrada(e, conEquipos), 'es');
+    assert.ok(html.includes(`<dt>${es.sala3d.cifraAsientoMuro}</dt><dd>0,60 m</dd>`), html);
+  }
+  assert.ok(modeloSeccionNumeros(entrada(e, false), 'en').includes(`<dt>${en.sala3d.cifraAsientoMuro}</dt><dd>0.60 m</dd>`));
+});
+
+test('con equipos y el asiento cerca del muro de atrás, la regla de reflexiones lo dice en su veredicto y en su aviso', () => {
+  const x = entrada(conCambios(BASE, { W: 3.2, L: 3.2 }), true);
+  assert.equal(x.s!.resMuroTrasero.severidad, 'warn');
+  const html = modeloSeccionNumeros(x, 'es');
+  assert.ok(html.includes(x.s!.mFiltroPeine.verdictoTexto));
+  assert.ok(html.includes(x.s!.mFiltroPeine.avisoHtml!));
+});

@@ -14,7 +14,7 @@ const EQUIPOS = {
 };
 
 function visualDe(e: EstadoConfigurador) {
-  return construirDisposicionVisual(salaDe(e), disposicionDe(e), e, PARLANTE, PARLANTE, EQUIPOS, e.posiciones.rack, e.posiciones.mesa);
+  return construirDisposicionVisual(salaDe(e), disposicionDe(e), e, PARLANTE, PARLANTE, EQUIPOS, e.posiciones.rack, e.posiciones.mesa, e.posiciones);
 }
 
 const cerca = (a: number, b: number) => Math.abs(a - b) < 1e-9;
@@ -113,4 +113,19 @@ test('leerMetros acepta coma o punto y la «m»; rechaza lo que no es una medida
   assert.equal(leerMetros('2m'), 2);
   assert.equal(leerMetros(',5'), 0.5);
   for (const malo of ['', 'abc', '-1', '1,2,3', 'Infinity']) assert.equal(leerMetros(malo), null, malo);
+});
+
+test('subwoofer: una fila por cada uno que hay (la silueta no) y, como el rack, sólo se escribe con «Mover libre»', () => {
+  assert.ok(!filasMedidas(visualDe(BASE), false).some((f) => f.objeto === 'sub1'), 'con «Ninguno» no hay fila');
+  const dos = conCambios(BASE, { subwoofers: 'dos' });
+  const filas = filasMedidas(visualDe(dos), false);
+  assert.deepEqual(filas.map((f) => f.objeto), ['parlanteIzq', 'parlanteDer', 'asiento', 'rack', 'sub1', 'sub2']);
+  assert.deepEqual(filas.find((f) => f.objeto === 'sub1')!.editable, { izq: false, der: false, frente: false });
+  assert.deepEqual(filasMedidas(visualDe(dos), true).find((f) => f.objeto === 'sub2')!.editable, { izq: true, der: true, frente: true });
+  // Escribir una medida lo mueve, sólo con «Mover libre».
+  assert.equal(moverAMedida(dos, visualDe(dos), 'sub1', 'frente', 1.5, false), dos);
+  const movido = moverAMedida(dos, visualDe(dos), 'sub1', 'frente', 1.5, true);
+  assert.ok(cerca(movido.posiciones.sub1!.y, 1.5));
+  assert.ok(cerca(visualDe(movido).subwoofers.sub1.posicion.y, 1.5));
+  assert.equal(cotasDe(visualDe(dos), ['sub1', 'sub2']).length, 4);
 });

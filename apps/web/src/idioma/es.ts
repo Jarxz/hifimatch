@@ -418,7 +418,9 @@ export const es = {
     buscarPlaceholder: 'Marca y modelo',
     buscarEstadoBuscando: 'Buscando tu equipo…',
     buscarEstadoOffline: 'Sin conexión (archivo local): la búsqueda automática no está disponible.',
-    buscarEstadoNoDisponible: 'La búsqueda en internet no está disponible en esta versión del sitio. Puedes ingresar los datos a mano.',
+    // Sin promesa de «ingresar los datos a mano»: un parlante o un amplificador
+    // nunca piden números a mano (vista/resultadosBusqueda.ts).
+    buscarEstadoNoDisponible: 'La búsqueda en internet no está disponible en esta versión del sitio.',
     buscarEstadoRegionRestringida: 'La búsqueda automática no está disponible en tu región.',
     buscarEstadoCupoAgotado: 'Se alcanzó el límite de búsquedas de hoy — vuelve mañana.',
     buscarEstadoSinResultado: 'No se encontró información confiable para ese equipo.',
@@ -431,6 +433,9 @@ export const es = {
     // sensibilidad, la impedancia y la potencia las entrega el buscador
     // (catálogo o web), nunca el usuario a mano.
     buscarSinResultadoIntro: 'No se pudieron obtener las especificaciones de este equipo de forma automática. Puedes avisarle al sitio para que lo agregue al catálogo, o volver a intentar con otro nombre.',
+    // La sala 3D no tiene el botón «Avisar al sitio»: este texto no lo promete
+    // ni repite la línea de estado (que ya dice qué pasó); dice qué hacer.
+    buscarSinResultadoSinAvisar: 'Sin la ficha de este equipo no se puede calcular el resultado. Prueba con otro nombre: la marca y el modelo completos, como los escribe el fabricante.',
     buscarManualIntroFuente: 'Un streamer o DAC no necesita ningún dato numérico obligatorio — puedes usarlo así, sin voltaje ni impedancia de salida.',
     buscarManualUsarSinDatos: 'Usar sin datos de salida',
     buscarSolicitarAlta: 'Avisar al sitio sobre este equipo',
@@ -795,6 +800,18 @@ export const es = {
       streamer: 'Buscar streamer por marca o modelo',
     },
     notaOpcional: 'Es opcional: sin él, el resultado se calcula con el resto del sistema.',
+    // Subwoofer: uno o dos, fuera del catálogo y sólo dibujados (el motor
+    // todavía no calcula graves: yo/pendientes.md).
+    seccionSub: 'Subwoofer',
+    subCantidad: 'Cantidad',
+    subCantidadOpciones: { ninguno: 'Ninguno', uno: 'Uno', dos: 'Dos iguales' },
+    subTamano: 'Tamaño',
+    subTamanoOpciones: { chico: 'Compacto', grande: 'Grande' },
+    subUbicacion: 'Dónde van',
+    subUbicacionOpciones: { lados: 'Uno a cada lado', opuestos: 'Esquinas opuestas' },
+    notaSubUbicacion: 'Elegir dónde van vuelve a poner los dos subwoofers en ese lugar.',
+    notaSub:
+      'El subwoofer no tiene ficha: se dibuja, y en «Ver el sonido», con «Graves», se ve cómo reparte el grave en la sala. El resultado todavía no lo evalúa y el sitio no busca modelos de subwoofer. Para moverlo, usa «Mover libre» o la tabla de «Medidas».',
     // En cada amplificador, lo que calcula el motor con los parlantes
     // elegidos (potencia y acople eléctrico), nunca una afinidad de sonido.
     ampSinParlantes: 'Elige primero los parlantes: así cada amplificador muestra lo que calcula el motor con ellos.',
@@ -812,11 +829,18 @@ export const es = {
     zonaAbiertaNota: 'La zona abierta sólo se dibuja: el cálculo usa la sala de las medidas de arriba.',
     apoyo: 'Los parlantes van',
     apoyoOpciones: { atril: 'En atriles', mueble: 'Sobre el mueble' },
+    // Un parlante de columna va en el piso: no se ofrecen atriles ni mueble.
+    apoyoColumna: 'Son de columna: van en el piso, sin atril ni mueble.',
+    // Sólo cuando la ficha no lo dice (equipos hallados en internet y unos
+    // pocos del catálogo): la persona elige cómo dibujarlos.
+    formaParlante: 'Tipo de parlante',
+    formaParlanteOpciones: { atril: 'De estante', columna: 'De columna' },
+    notaFormaParlante: 'Su ficha no dice si es de estante o de columna: elige cómo dibujarlo. Sólo cambia el dibujo.',
     asiento: 'Asiento',
     asientoOpciones: { sillon: 'Sillón', sofa: 'Sofá' },
     nivel: 'Volumen de escucha',
     notaMover:
-      'Arrastra un parlante o el asiento: los parlantes se mueven en espejo y el asiento sobre el eje de la sala. Con «Mover libre» mueves cada objeto por separado, también el rack y la mesa.',
+      'Arrastra un parlante o el asiento: los parlantes se mueven en espejo y el asiento sobre el eje de la sala. Con «Mover libre» mueves cada objeto por separado, también el rack, la mesa y el subwoofer.',
     notaMoverLibre: 'Mover libre activo: cada objeto se mueve por separado.',
     notaGestos: 'La vista gira con un dedo y se desplaza con dos dedos, con el botón derecho o con Mayús.',
     // Secciones que el dueño adelantó al revisar la etapa 1 (2026-12-27).
@@ -840,7 +864,7 @@ export const es = {
     notaGiro: 'Con «Ángulo fijo», el giro son los grados hacia adentro desde mirar al frente. Sólo cambia el dibujo: el sitio no tiene datos de cómo reparte el sonido cada parlante según el ángulo, así que el cálculo no cambia.',
     notaMateriales: 'El material de cada muro, del piso y del cielo se elige en «Muros».',
     botonUbicar: 'Ubicar todo por mí',
-    notaUbicar: 'Devuelve los parlantes y el asiento a la ubicación que calcula el sitio, y el rack y la mesa a su lugar inicial.',
+    notaUbicar: 'Devuelve los parlantes y el asiento a la ubicación que calcula el sitio, y el rack, la mesa y los subwoofers a su lugar inicial.',
     // Muros: el material entra al cálculo; lo que hay en el muro, no.
     superficie: 'Superficie',
     superficies: { izquierdo: 'Izquierdo', derecho: 'Derecho', frontal: 'Parlantes', posterior: 'Fondo', piso: 'Piso', techo: 'Cielo' },
@@ -848,19 +872,25 @@ export const es = {
     material: 'Material',
     notaMaterial: 'Sólo materiales con absorción publicada: el motor los usa en la reverberación y en los rebotes. Falta el ladrillo: todavía no hay una fuente para su absorción.',
     notaCeramica: 'El porcelanato vale también para cerámica: el motor los trata igual.',
-    elemento: 'Qué hay en el muro',
-    elementos: {
-      liso: 'Liso',
-      ventana: 'Ventana',
-      ventanalCompleto: 'Ventanal de muro a muro',
-      ventanalConCortina: 'Ventanal con cortina',
-      cortina: 'Cortina',
-      librero: 'Librero',
-      panelAcustico: 'Paneles acústicos',
-      puerta: 'Puerta',
-      televisor: 'Televisor',
-      cuadro: 'Cuadro',
-    },
+    // Lo que cubre el muro entero (uno por muro) y lo que se agrega (varios, movibles).
+    cubierta: 'Todo el muro',
+    cubiertas: { liso: 'Liso', ventanalCompleto: 'Ventanal de muro a muro', ventanalConCortina: 'Ventanal con cortina', cortina: 'Cortina' },
+    agregar: 'Agregar al muro',
+    tiposElemento: { ventana: 'Ventana', puerta: 'Puerta', panel: 'Panel acústico', televisor: 'Televisor', cuadro: 'Cuadro', librero: 'Librero' },
+    enEsteMuro: 'En este muro',
+    tablaElementos: 'Lo que hay en este muro, con sus distancias en metros',
+    columnaElemento: 'Elemento',
+    columnaAltura: 'Altura',
+    enElPiso: 'Piso',
+    sinElementos: 'Todavía no hay nada colgado ni apoyado en este muro.',
+    elegirElementoAria: (p: { objeto: string }): string => `Elegir: ${p.objeto}`,
+    alturaAria: (p: { objeto: string }): string => `${p.objeto}: altura del centro sobre el piso, en metros`,
+    quitar: 'Quitar',
+    quitarAria: (p: { objeto: string }): string => `Quitar: ${p.objeto}`,
+    noCabe: (p: { tipo: string }): string => `No hay lugar libre en este muro para: ${p.tipo}. Mueve o quita algo, o prueba en otro muro.`,
+    notaElementos:
+      'Medido al centro de cada elemento: desde el muro izquierdo (en los muros laterales, desde el de los parlantes) y desde el piso. Toca un elemento en la sala para elegirlo y arrástralo por su muro; con uno elegido, la tecla Supr (o Borrar) lo borra.',
+    quitado: (p: { objeto: string }): string => `Se quitó: ${p.objeto}`,
     notaElemento: 'Lo que hay en el muro sólo se dibuja: no hay datos de absorción publicados para cada objeto, así que el cálculo usa el material del muro.',
     pideVidrio: (p: { material: string }): string => `Dibujaste un ventanal de muro a muro, pero el cálculo sigue usando «${p.material}».`,
     usarVidrio: 'Usar vidrio en el cálculo',
@@ -880,8 +910,8 @@ export const es = {
     medidasCabecera: 'Metros al muro',
     ejeCorto: { izq: 'Izq.', der: 'Der.', frente: 'Parlantes' },
     ejeLargo: { izq: 'al muro izquierdo', der: 'al muro derecho', frente: 'al muro de los parlantes' },
-    objetoCorto: { parlanteIzq: 'Parlante izq.', parlanteDer: 'Parlante der.', asiento: 'Asiento', rack: 'Rack', mesa: 'Mesa' },
-    objetoLargo: { parlanteIzq: 'Parlante izquierdo', parlanteDer: 'Parlante derecho', asiento: 'Asiento', rack: 'Rack', mesa: 'Mesa' },
+    objetoCorto: { parlanteIzq: 'Parlante izq.', parlanteDer: 'Parlante der.', asiento: 'Asiento', rack: 'Rack', mesa: 'Mesa', sub1: 'Subwoofer', sub2: 'Subwoofer 2' },
+    objetoLargo: { parlanteIzq: 'Parlante izquierdo', parlanteDer: 'Parlante derecho', asiento: 'Asiento', rack: 'Rack', mesa: 'Mesa', sub1: 'Subwoofer', sub2: 'Subwoofer 2' },
     medidaAria: (p: { objeto: string; eje: string }): string => `${p.objeto}: distancia ${p.eje}, en metros`,
     elegirAria: (p: { objeto: string }): string => `Mostrar las cotas de: ${p.objeto}`,
     entreParlantes: 'Entre parlantes',
@@ -889,7 +919,7 @@ export const es = {
     asientoDer: 'Asiento a parlante derecho',
     notaMedidas: 'Medido al centro de cada objeto. Escribe un valor y el objeto se mueve ahí.',
     notaMedidasNormal:
-      'En modo normal, un parlante mueve también al otro, en espejo, y el asiento sólo va hacia adelante o hacia atrás. Para mover el rack o la mesa, usa «Mover libre».',
+      'En modo normal, un parlante mueve también al otro, en espejo, y el asiento sólo va hacia adelante o hacia atrás. Para mover el rack, la mesa o un subwoofer, usa «Mover libre».',
     notaMedidasAbierta: 'Con la sala abierta, el lado abierto se mide hasta el borde de la zona abierta.',
     // Ver el sonido: los rebotes de la regla del motor (evaluarFiltroPeine).
     sonidoSuperficie: 'Rebote en',
@@ -919,6 +949,52 @@ export const es = {
     notaSonido: 'Modelo simple: una sala rectangular y el primer rebote en cada superficie. Sirve para orientarse; no reemplaza una medición.',
     notaLineas: (p: { min: string; max: string }): string =>
       `En la sala, cada línea va del parlante al punto de rebote y de ahí al asiento: ámbar, rebote fuerte; verde, absorbido; gris, el primer nulo cae fuera de la zona de la voz (${p.min} a ${p.max} Hz).`,
+    // Ver el sonido: qué se muestra en la sala.
+    verSonido: 'Mostrar en la sala',
+    verReflexiones: 'Reflexiones',
+    verGraves: 'Graves',
+    verNada: 'Elige qué quieres ver en la sala: los rebotes o el reparto del grave.',
+    // Ver el sonido: el mapa de graves (graves.ts del motor).
+    gravesAsiento: {
+      'asiento-refuerza-graves': 'Tu asiento refuerza el grave',
+      'asiento-pierde-graves': 'Tu asiento pierde grave',
+      'asiento-graves-parejo': 'Tu asiento recibe un grave parejo',
+    },
+    gravesAsientoDetalle: (p: { db: string }): string => `${p.db} dB respecto del promedio de la sala.`,
+    gravesLeyenda: 'En el piso, naranja es más grave y azul, menos.',
+    gravesMover: {
+      parlantes: 'Mueve el sillón o los parlantes y mira cómo cambia.',
+      subwoofer: 'Mueve el sillón o, con «Mover libre», el subwoofer, y mira cómo cambia.',
+      subwoofers: 'Mueve el sillón o, con «Mover libre», los subwoofers, y mira cómo cambia.',
+    },
+    gravesOrigen: {
+      parlantes: 'Calculado con el grave de los dos parlantes.',
+      subwoofer: 'Calculado con el grave del subwoofer.',
+      subwoofers: 'Calculado con el grave de los dos subwoofers.',
+    },
+    gravesVariacion: (p: { db: string; radio: string }): string =>
+      `A ${p.radio} m a la redonda de tu asiento, el grave cambia en promedio ±${p.db} dB de un punto a otro, frecuencia por frecuencia.`,
+    gravesSegundo: {
+      'segundo-mucho-mas-parejo': { titulo: 'Dos dejan el grave bastante más parejo.', consejo: 'Buena señal para sumar el segundo.' },
+      'segundo-algo-mas-parejo': { titulo: 'Dos lo dejan apenas más parejo.', consejo: 'Con uno ya funciona bien: el segundo no es urgente.' },
+      'segundo-menos-parejo': { titulo: 'Aquí dos quedan menos parejos que uno.', consejo: 'Prueba moverlos o cambiar la disposición.' },
+      'segundo-diferencia-pequena': { titulo: 'Aquí la diferencia es pequeña.', consejo: 'Prueba otra disposición antes de comprar el segundo.' },
+    },
+    gravesSegundoCifras: (p: { uno: string; dos: string }): string => `Variación alrededor de tu asiento: con uno, ±${p.uno} dB; con los dos, ±${p.dos} dB.`,
+    gravesSinDatos: {
+      'graves-muro-abierto': 'Con un muro abierto en el cálculo, el modelo de sala cerrada no aplica: no hay mapa de graves.',
+      'graves-sin-rt60': 'Sin una reverberación estimada a 125 Hz no hay con qué amortiguar los modos: no hay mapa de graves.',
+      'graves-sin-fuentes': 'Sin parlantes ni subwoofer no hay mapa de graves.',
+    },
+    gravesSalaAbierta: (p: { lado: string }): string =>
+      `Tu sala está abierta hacia ${p.lado}: el cálculo la trata como cerrada, así que cerca de la abertura el grave real será distinto.`,
+    gravesLadoAbierto: { atras: 'atrás', izquierda: 'la izquierda', derecha: 'la derecha' },
+    notaGraves: (p: { min: string; max: string; rt60: string }): string =>
+      `Cálculo, no medición: la suma de los modos de una sala rectangular de muros rígidos, de ${p.min} a ${p.max} Hz, amortiguados con la reverberación a 125 Hz de tus materiales (${p.rt60} s). Supone que lo que da el grave suena en fase y parejo, y el oído a media altura. Bajo 125 Hz las salas suelen amortiguar menos, así que los picos y valles reales pueden ser más marcados; las puertas abiertas, los muros livianos y los muebles grandes también lo cambian. Se confirma midiendo.`,
+    fuenteGraves:
+      'Modelo de modos: Welti y Devantier, J. Audio Eng. Soc. 54(5), 2006, ec. (1). Variación de un punto a otro: la de ese estudio, ec. (4), en la zona de escucha de 0,7 m de radio de ITU-R BS.1116-3 (§8.5.3.3).',
+    criterioGraves: (p: { asiento: string; leve: string; claro: string }): string =>
+      `±${p.asiento} dB para decir si el asiento gana o pierde grave, y ${p.leve} y ${p.claro} dB de diferencia para el segundo subwoofer.`,
     // Los números: sólo cifras que calcula el motor.
     cifraSpl: 'Nivel máximo en el asiento',
     cifraPico: 'Pico que pide el volumen elegido',
@@ -927,6 +1003,8 @@ export const es = {
     cifraAngulo: 'Ángulo de escucha',
     cifraSeparacion: 'Separación entre parlantes',
     cifraMuroDetras: 'Parlantes al muro detrás de ellos',
+    cifraAsientoMuro: 'Asiento al muro de atrás',
+    cifraSinMuro: 'sin muro (abierto en el cálculo)',
     cifraSuperficie: 'Superficie del piso',
     cifraVolumen: 'Volumen de la sala',
     cifraReverb: 'Reverberación estimada',
@@ -1285,6 +1363,20 @@ export const es = {
       titulo: 'Filtro peine por reflexión',
       verdictoOk: 'Sin nulos en zona audible',
       verdictoWarn: 'Nulo de peine en zona audible',
+      // Asiento y muro de atrás (`evaluarAsientoMuroTrasero`; 0,8 m es criterio
+      // del sitio para una sala de casa, ADR-015): va en esta tarjeta porque es
+      // el mismo rebote de la fila «Trasera».
+      verdictoMuroTrasero: 'Asiento cerca del muro de atrás',
+      verdictoAmbos: 'Nulo de peine y asiento cerca del muro',
+      simpleMuroTrasero: 'Tu asiento está muy cerca del muro de atrás: su rebote llega casi junto con el sonido directo y altera los graves que oyes.',
+      calcMuroTrasero: (p: { distancia: string; umbral: string }): string => `Asiento → muro de atrás: ${p.distancia} m (criterio del sitio: más de ${p.umbral} m)`,
+      calcSinMuroTrasero: 'Asiento → muro de atrás: sin muro (la abertura cuenta en el cálculo), la distancia mínima no aplica',
+      avisoMuroTrasero: (p: { distancia: string; umbral: string; ideal: string; nulo: string }): string =>
+        `<b>Asiento y muro de atrás:</b> tu cabeza queda a ${p.distancia} m de ese muro. Para una sala de casa, el sitio recomienda más de ${p.umbral} m (criterio del sitio); una sala de escucha profesional pide ${p.ideal} m o más. Tan cerca, su rebote llega casi junto con el sonido directo y cancela parte de los graves cerca de ${p.nulo} Hz. Si la sala lo permite, adelanta el asiento; se verifica midiendo.`,
+      avisoMuroTraseroSinNulo: (p: { distancia: string; umbral: string; ideal: string }): string =>
+        `<b>Asiento y muro de atrás:</b> tu cabeza queda a ${p.distancia} m de ese muro. Para una sala de casa, el sitio recomienda más de ${p.umbral} m (criterio del sitio); una sala de escucha profesional pide ${p.ideal} m o más. Tan cerca, su rebote llega casi junto con el sonido directo y altera los graves. Si la sala lo permite, adelanta el asiento; se verifica midiendo.`,
+      fuenteMuroTrasero: (p: { umbral: string; ideal: string }): string =>
+        `<b>Asiento y muro de atrás:</b> más de ${p.umbral} m entre tu cabeza y el muro de atrás es criterio del sitio, pensado para una sala de casa. EBU Tech 3276 (1998, Apéndice 1) pide ${p.ideal} m o más de los muros laterales y del de atrás en una sala de escucha profesional, algo muy difícil de lograr en una casa; ITU-R BS.1116-3 no fija distancia. Es geometría: no depende del material del muro. La frecuencia es el primer nulo del rebote trasero.`,
       simpleOk: 'Ninguna reflexión cercana llega justo a tiempo como para cancelar una frecuencia en la zona donde más se nota la voz, contra una superficie que no la absorbe.',
       simpleWarn: 'Al menos una reflexión cercana llega justo a tiempo como para cancelar parcialmente una frecuencia en la zona donde más se nota la voz — un bache angosto de timbre, no de volumen general — contra una superficie que casi no lo absorbe.',
       textoOk:

@@ -17,14 +17,7 @@ import type { DisposicionSala, Punto } from '../../../../packages/engine/src/sal
 import { evaluarAnguloEscucha, evaluarFiltroPeine } from '../../../../packages/engine/src/colocacion.ts';
 import { peorSeveridad } from '../../../../packages/engine/src/tipos.ts';
 import type { AmplificadorCat, FuenteCat, ParlanteCat } from '../../../../packages/data/src/tipos-catalogo.ts';
-import {
-  formaDeParlante,
-  formaDeAmplificador,
-  formaDeFuente,
-  FORMA_PARLANTE_POR_DEFECTO,
-  FORMA_AMPLIFICADOR_POR_DEFECTO,
-  FORMA_FUENTE_POR_DEFECTO,
-} from '../../../../packages/data/src/forma.ts';
+import { formaDeAmplificador, formaDeFuente, FORMA_AMPLIFICADOR_POR_DEFECTO, FORMA_FUENTE_POR_DEFECTO } from '../../../../packages/data/src/forma.ts';
 import { construirFuenteWeb } from '../../../../packages/buscador/src/buscador.ts';
 import { registrarEquipo } from '../datos/registroEquipos.ts';
 import type { EquipoCatalogo } from '../datos/buscadorLocal.ts';
@@ -63,18 +56,28 @@ import {
   disposicionDe,
   siguienteTras,
   conMaterial,
-  conElemento,
+  conCubierta,
+  conElementoAgregado,
+  conElementoMovido,
+  conMedidaElemento,
+  sinElemento,
   materialDe,
   materialEnTodosLosMuros,
   tratarSuperficie,
   ladoAbierto,
   sinPosiciones,
+  formaParlanteEfectiva,
+  conSubwoofers,
+  subwoofersQueCambian,
 } from './estadoConfigurador.ts';
-import type { CategoriaEquipo, EstadoConfigurador, ObjetoMovible, SuperficieSala } from './estadoConfigurador.ts';
+import type { CampoSubwoofer, CategoriaEquipo, EstadoConfigurador, MuroSala, ObjetoMovible, SuperficieSala } from './estadoConfigurador.ts';
+import { TIPOS_ELEMENTO } from './elementosMuro.ts';
+import type { TipoElemento } from './elementosMuro.ts';
 import {
   modeloChips,
   modeloSeccionEquipo,
   modeloSeccionSala,
+  modeloSeccionSub,
   etiquetasAmplificador,
   fraseResultado,
   resolverEquipo,
@@ -83,9 +86,10 @@ import {
   esSeccionEquipo,
 } from './panelConfigurador.ts';
 import type { CampoBotones, CampoDeslizador, Seccion } from './panelConfigurador.ts';
-import { esMuro, modeloSeccionMuros } from './panelMuros.ts';
+import { esMuro, modeloSeccionMuros, nombresElementos } from './panelMuros.ts';
 import { modeloSeccionMedidas } from './panelMedidas.ts';
-import { modeloSeccionSonido, reflexionesPorSuperficie, superficieInicial } from './panelSonido.ts';
+import { modeloSeccionSonido, reflexionesPorSuperficie, superficieInicial, fuentesDeGraves, gravesDe } from './panelSonido.ts';
+import type { GravesPanel, VistaSonido } from './panelSonido.ts';
 import { modeloSeccionNumeros } from './panelNumeros.ts';
 import { EJES, cotasDe, leerMetros, moverAMedida, posicionDeObjeto } from './medidas.ts';
 import type { EjeMedida } from './medidas.ts';
@@ -99,20 +103,35 @@ const SLOTS_DE: Record<CategoriaEquipo, readonly SlotEquipo[]> = {
 };
 
 /** Tocar un objeto en la sala abre su sección. */
-const SECCION_DE_OBJETO: Record<ObjetivoArrastre, Seccion> = { parlanteIzq: 'spk', parlanteDer: 'spk', rack: 'amp', asiento: 'sala', mesa: 'sala' };
+const SECCION_DE_OBJETO: Record<ObjetivoArrastre, Seccion> = {
+  parlanteIzq: 'spk',
+  parlanteDer: 'spk',
+  rack: 'amp',
+  asiento: 'sala',
+  mesa: 'sala',
+  sub1: 'sub',
+  sub2: 'sub',
+};
 
-/** Los botones de Mi sala (el material del piso pasó a Muros). */
+/** Los botones de Mi sala (el material del piso pasó a Muros) y de Subwoofer. */
 const CAMPOS_BOTONES: Record<CampoBotones, readonly string[]> = {
   abiertaHacia: OPCIONES.abiertaHacia,
   apoyoParlantes: OPCIONES.apoyoParlantes,
+  formaParlante: OPCIONES.formaParlante,
   giroParlantes: OPCIONES.giroParlantes,
   asiento: OPCIONES.asiento,
   lvl: OPCIONES.lvl,
   genero: OPCIONES.genero,
+  subwoofers: OPCIONES.subwoofers,
+  tamanoSubwoofer: OPCIONES.tamanoSubwoofer,
+  ubicacionSubwoofers: OPCIONES.ubicacionSubwoofers,
 };
 
+/** Los campos de Subwoofer: cambian lo que cae en la sala, como un equipo. */
+const CAMPOS_SUBWOOFER: readonly string[] = ['subwoofers', 'tamanoSubwoofer', 'ubicacionSubwoofers'] satisfies readonly CampoSubwoofer[];
+
 /** Lo que tiene cotas y fila en «Medidas» (si se dibuja). */
-const OBJETOS_MEDIDAS: readonly ObjetoMovible[] = ['parlanteIzq', 'parlanteDer', 'asiento', 'rack', 'mesa'];
+const OBJETOS_MEDIDAS: readonly ObjetoMovible[] = ['parlanteIzq', 'parlanteDer', 'asiento', 'rack', 'mesa', 'sub1', 'sub2'];
 
 // «Cómo entran los equipos» (sala3d-especificacion.md).
 const ESPERA_SIGUIENTE_MS = 1500;
@@ -196,6 +215,16 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   let cotasVisibles = false;
   let cotasTodas = false;
   let elegido: ObjetoMovible = 'parlanteIzq';
+  /** Ver el sonido: qué se muestra en la sala (los dos botones de la maqueta). */
+  let vistaSonido: VistaSonido = { reflexiones: true, graves: false };
+  /** El último mapa de graves: se rehace al cambiar la sala o lo que da el
+   * grave, y no en cada cuadro de un arrastre (se rehace al soltar). */
+  let gravesCache: { clave: string; g: GravesPanel } | null = null;
+  /** El elemento de muro elegido (marco arena en la sala, fila marcada en
+   * Muros): la tecla Supr o Borrar lo quita. */
+  let elementoElegido: string | null = null;
+  /** El último «agregar» que no tuvo lugar: el aviso sale en ese muro. */
+  let noCabe: { muro: MuroSala; tipo: TipoElemento } | null = null;
 
   function guardar(): void {
     try {
@@ -244,7 +273,8 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     const amp = ampDe();
     const dac = dacDe();
     const streamer = streamerDe();
-    const parlante = { presente: spk !== null, forma: spk ? formaDeParlante(spk) : FORMA_PARLANTE_POR_DEFECTO };
+    // La ficha manda; si no dice la forma, la que eligió la persona en Mi sala.
+    const parlante = { presente: spk !== null, forma: formaParlanteEfectiva(spk, e) };
     return construirDisposicionVisual(
       salaDe(e),
       d,
@@ -257,7 +287,8 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
         dac: { presente: dac !== null, forma: dac ? formaDeFuente(dac) : FORMA_FUENTE_POR_DEFECTO },
       },
       e.posiciones.rack,
-      e.posiciones.mesa
+      e.posiciones.mesa,
+      e.posiciones
     );
   }
 
@@ -268,16 +299,36 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
    * encendido, las cotas. */
   function extrasDe(d: DisposicionSala, v: DisposicionVisualSala3d, s: SnapshotAnalisis | null): ExtrasEscena {
     const tonoTriangulo = evaluarAnguloEscucha(d).severidad;
-    const base = { tonoTriangulo, reflexiones: reflexionesVisibles(d), cotas: cotasEscena(v) };
+    const base = { tonoTriangulo, reflexiones: reflexionesVisibles(d), cotas: cotasEscena(v), mapaGraves: mapaGravesVisible(d, v), elementoElegido };
     if (!s) return { tonoCable: null, ...base };
     const r = s.veredicto;
     return { tonoCable: r.acopleElectrico === 'sin-datos' ? r.potencia : peorSeveridad(r.potencia, r.acopleElectrico), ...base };
   }
 
+  /** El mapa de graves del motor (`graves.ts`), desde el caché: mientras se
+   * arrastra queda el último, y al soltar se rehace. */
+  function gravesActual(d: DisposicionSala, v: DisposicionVisualSala3d): GravesPanel {
+    const { fuentes } = fuentesDeGraves(d, v.subwoofers);
+    const clave = JSON.stringify([e.W, e.L, e.H, materialesDe(e), fuentes, d.puntoDulce.x, d.puntoDulce.y]);
+    if (gravesCache && (gravesCache.clave === clave || arrastrando)) return gravesCache.g;
+    gravesCache = { clave, g: gravesDe(e, d, v.subwoofers) };
+    return gravesCache.g;
+  }
+
+  /** El mapa en el piso, sólo con «Ver el sonido» abierto y «Graves» encendido. */
+  function mapaGravesVisible(d: DisposicionSala, v: DisposicionVisualSala3d): ExtrasEscena['mapaGraves'] {
+    if (activa !== 'sonido' || !vistaSonido.graves) return null;
+    const { mapa } = gravesActual(d, v);
+    if (!mapa.nivelesDb) return null;
+    const sala = salaDe(e);
+    return { anchoM: sala.anchoM, largoM: sala.largoM, puntosX: mapa.puntosX, puntosY: mapa.puntosY, nivelesDb: mapa.nivelesDb };
+  }
+
   /** Los rebotes de la superficie elegida (los dos canales), sólo mientras
-   * «Ver el sonido» está abierto: las líneas son de esa sección. */
+   * «Ver el sonido» está abierto con «Reflexiones» encendido: las líneas son
+   * de esa sección. */
   function reflexionesVisibles(d: DisposicionSala): LineaReflexion[] {
-    if (activa !== 'sonido') return [];
+    if (activa !== 'sonido' || !vistaSonido.reflexiones) return [];
     const filtro = evaluarFiltroPeine(d, materialesDe(e));
     const grupo = reflexionesPorSuperficie(filtro).find((g) => g.superficie === superficie);
     if (!grupo) return [];
@@ -358,7 +409,8 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
       if (activa === 'sala') {
         const p = document.getElementById('cruce-ejes');
         if (p) p.textContent = textoCruce(cruceDe(visual(disposicionDe(e))), idioma);
-      } else if (activa === 'medidas' || activa === 'sonido' || activa === 'numeros') {
+      } else if (activa === 'medidas' || activa === 'sonido' || activa === 'numeros' || activa === 'muros') {
+        // En Muros, la tabla de elementos sigue al arrastre de uno de ellos.
         repintarConservando();
       }
     });
@@ -369,14 +421,23 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
    * escribir no se pisa. */
   function repintarConservando(forzar = false): void {
     const foco = document.activeElement as HTMLElement | null;
-    const idFoco = foco && cuerpo.contains(foco) ? foco.id : '';
-    if (!forzar && foco instanceof HTMLInputElement && foco.dataset.objeto && cuerpo.contains(foco)) return;
+    const enCuerpo = !!foco && cuerpo.contains(foco);
+    if (!forzar && foco instanceof HTMLInputElement && (foco.dataset.objeto || foco.dataset.el) && enCuerpo) return;
+    // El foco vuelve al mismo control: por su id o, si no tiene (los botones
+    // de opción), por sus `data-*`.
+    const selectorFoco = enCuerpo ? selectorDe(foco!) : '';
     const abiertos = [...cuerpo.querySelectorAll('details')].map((x) => x.open);
     const desplazamiento = cuerpo.scrollTop;
     pintarCuerpo();
     cuerpo.querySelectorAll('details').forEach((x, i) => (x.open = abiertos[i] ?? false));
     cuerpo.scrollTop = desplazamiento;
-    if (idFoco) document.getElementById(idFoco)?.focus({ preventScroll: true });
+    if (selectorFoco) cuerpo.querySelector<HTMLElement>(selectorFoco)?.focus({ preventScroll: true });
+  }
+
+  function selectorDe(el: HTMLElement): string {
+    if (el.id) return `#${CSS.escape(el.id)}`;
+    const datos = Object.entries(el.dataset).map(([k, v]) => `[data-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${CSS.escape(v ?? '')}"]`);
+    return datos.length > 0 ? `${el.tagName.toLowerCase()}${datos.join('')}` : '';
   }
 
   let reconstruccionPendiente = false;
@@ -398,17 +459,18 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   /** Nadie tocó el panel desde la elección: se puede abrir la sección siguiente. */
   let autoSiguiente = false;
 
-  function programarSiguiente(k: CategoriaEquipo): void {
+  /** `siguiente` en `null`: sólo vuelve la cámara (el subwoofer, cuyo tamaño
+   * y ubicación se eligen en la misma sección). */
+  function programarSiguiente(k: Seccion, siguiente: Seccion | null): void {
     if (temporizadorSiguiente) clearTimeout(temporizadorSiguiente);
     enfoqueVigente = true;
     autoSiguiente = true;
-    const siguiente: Seccion = siguienteTras(e, k) ?? 'sala';
     temporizadorSiguiente = setTimeout(
       () => {
         temporizadorSiguiente = null;
         if (enfoqueVigente) controlador?.volverAVistaGeneral();
         enfoqueVigente = false;
-        if (autoSiguiente && activa === k) abrir(siguiente, true);
+        if (siguiente && autoSiguiente && activa === k) abrir(siguiente, true);
       },
       movimientoReducido.matches ? 0 : ESPERA_SIGUIENTE_MS
     );
@@ -495,11 +557,14 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     const d = disposicionDe(e);
     const v = visual(d);
     switch (activa) {
+      case 'sub':
+        cuerpo.innerHTML = modeloSeccionSub(e, idioma);
+        return;
       case 'sala':
-        cuerpo.innerHTML = modeloSeccionSala(e, libre, idioma, cruceDe(v));
+        cuerpo.innerHTML = modeloSeccionSala(e, libre, idioma, cruceDe(v), spkDe());
         return;
       case 'muros':
-        cuerpo.innerHTML = modeloSeccionMuros(e, superficie, idioma);
+        cuerpo.innerHTML = modeloSeccionMuros(e, superficie, idioma, { elementoElegido, noCabe });
         return;
       case 'medidas':
         // El objeto elegido puede haber dejado de dibujarse (el rack con los
@@ -508,7 +573,7 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
         cuerpo.innerHTML = modeloSeccionMedidas(v, d, libre, elegido, cotasTodas, idioma);
         return;
       case 'sonido':
-        cuerpo.innerHTML = modeloSeccionSonido(e, d, evaluarFiltroPeine(d, materialesDe(e)), superficie, idioma);
+        cuerpo.innerHTML = modeloSeccionSonido(e, d, evaluarFiltroPeine(d, materialesDe(e)), superficie, idioma, vistaSonido, vistaSonido.graves ? gravesActual(d, v) : null);
         return;
       case 'numeros':
         cuerpo.innerHTML = modeloSeccionNumeros({ sala: salaDe(e), d, materiales: materialesDe(e), lvl: e.lvl, a: analisisCompartido(), s: snapshot(d) }, idioma);
@@ -520,6 +585,9 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     // Ver el sonido abre en un rebote fuerte, si hay; Medidas enciende las cotas.
     if (s === 'sonido' && activa !== 'sonido') superficie = superficieInicial(evaluarFiltroPeine(disposicionDe(e), materialesDe(e)), superficie);
     if (s === 'medidas') cotasVisibles = true;
+    // El elemento elegido es cosa de Muros: fuera de ahí, ninguno.
+    if (s !== 'muros') elementoElegido = null;
+    noCabe = null;
     activa = s;
     cancelarBusquedaWeb();
     pintarChips();
@@ -547,7 +615,26 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
       pintarChips();
       pintarCuerpo();
     } else abrir(k);
-    programarSiguiente(k);
+    programarSiguiente(k, siguienteTras(e, k) ?? 'sala');
+  }
+
+  /** Cuántos subwoofers, de qué tamaño o dónde van: entran (o salen) con la
+   * misma secuencia que un equipo; elegir la ubicación sólo los cambia de
+   * lugar. */
+  function cambiarSubwoofers(campo: CampoSubwoofer, valor: string): void {
+    terminarEjemplo();
+    controlador?.terminarAnimaciones();
+    const antes = e;
+    e = conSubwoofers(e, campo, valor);
+    if (e !== antes) {
+      guardar();
+      const { entran, salen } = subwoofersQueCambian(antes, e);
+      refrescar(entran.length > 0 || salen.length > 0 ? { entran, salen, enfocar: entran[0] ?? null } : undefined);
+      if (entran.length > 0) programarSiguiente('sub', null);
+    }
+    pintarChips();
+    pintarCuerpo();
+    enfocar(`button[data-campo="${campo}"][data-valor="${valor}"]`);
   }
 
   function quitar(k: CategoriaEquipo): void {
@@ -698,10 +785,32 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     repintarConservando(true);
   }
 
+  /** Escribir la distancia o la altura de un elemento del muro (Muros): va
+   * al lugar libre más cercano a lo escrito; un valor que no es una medida
+   * vuelve al de antes. */
+  function aplicarMedidaElemento(input: HTMLInputElement): void {
+    const id = input.dataset.el;
+    const eje = input.dataset.elEje;
+    if (!id || (eje !== 'desde' && eje !== 'altura')) return;
+    const valor = leerMetros(input.value);
+    elementoElegido = id;
+    if (valor !== null) {
+      const nuevo = conMedidaElemento(e, id, eje, valor);
+      if (nuevo !== e) {
+        e = nuevo;
+        guardar();
+        refrescar();
+      }
+    }
+    refrescarLineas();
+    repintarConservando(true);
+  }
+
   cuerpo.addEventListener('change', (ev) => {
     const el = ev.target as HTMLInputElement;
     if (el.type === 'range') guardar();
     else if (el.dataset.objeto) aplicarMedida(el);
+    else if (el.dataset.el) aplicarMedidaElemento(el);
   });
 
   cuerpo.addEventListener('keydown', (ev) => {
@@ -710,6 +819,11 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     if (el.dataset.objeto) {
       ev.preventDefault();
       aplicarMedida(el);
+      return;
+    }
+    if (el.dataset.el) {
+      ev.preventDefault();
+      aplicarMedidaElemento(el);
       return;
     }
     const seccion = activa;
@@ -724,6 +838,13 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     cuerpo.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }
 
+  /** Lleva `el` arriba del panel desplazando sólo el panel: en el teléfono la
+   * página no se mueve y la sala sigue a la vista. */
+  function desplazarPanelA(el: HTMLElement): void {
+    const top = cuerpo.scrollTop + el.getBoundingClientRect().top - cuerpo.getBoundingClientRect().top - 8;
+    cuerpo.scrollTo({ top: Math.max(0, top), behavior: movimientoReducido.matches ? 'auto' : 'smooth' });
+  }
+
   /** Un cambio de material, de lo que hay en un muro o de la alfombra: la sala
    * se reconstruye y el panel se repinta con el foco en el mismo botón. */
   function aplicarSala(nuevo: EstadoConfigurador, selector: string): void {
@@ -736,12 +857,70 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     enfocar(selector);
   }
 
+  // Lo que no se ve pero se anuncia (un elemento quitado): región aparte de
+  // la frase del resultado, que tiene su propio aviso.
+  const anuncio = document.createElement('p');
+  anuncio.className = 'oculto';
+  anuncio.setAttribute('role', 'status');
+  panel.append(anuncio);
+
+  /** Quita un elemento de su muro (botón «Quitar» o tecla Supr / Borrar) y lo
+   * anuncia. Desde el panel, el foco pasa al siguiente «Quitar» o, si no
+   * queda ninguno, al primer «Agregar». */
+  function quitarElementoDelMuro(id: string, desdePanel: boolean): void {
+    const el = e.elementos.find((x) => x.id === id);
+    if (!el) return;
+    const nombre = nombresElementos(e, el.muro, idioma).get(id) ?? t.sala3d.tiposElemento[el.tipo];
+    if (elementoElegido === id) elementoElegido = null;
+    noCabe = null;
+    e = sinElemento(e, id);
+    guardar();
+    refrescar();
+    if (activa === 'muros') pintarCuerpo();
+    if (desdePanel) (cuerpo.querySelector<HTMLElement>('[data-quitar-elemento]') ?? cuerpo.querySelector<HTMLElement>('[data-agregar]'))?.focus({ preventScroll: true });
+    // Vaciar y volver a escribir: dos «Ventana» seguidas también se anuncian.
+    const texto = t.sala3d.quitado({ objeto: nombre });
+    anuncio.textContent = '';
+    requestAnimationFrame(() => (anuncio.textContent = texto));
+  }
+
+  // Supr o Borrar quita el elemento elegido; Esc lo suelta. No mientras se
+  // escribe en un campo, ni con Ctrl, Alt o Cmd (atajos del navegador).
+  document.addEventListener('keydown', (ev) => {
+    if (!elementoElegido || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.key !== 'Delete' && ev.key !== 'Backspace' && ev.key !== 'Escape') return;
+    const destino = ev.target as HTMLElement | null;
+    if (destino && (destino.isContentEditable || destino.closest('input, textarea, select'))) return;
+    ev.preventDefault();
+    if (ev.key === 'Escape') {
+      elementoElegido = null;
+      if (activa === 'muros') repintarConservando(true);
+      refrescarLineas();
+      return;
+    }
+    quitarElementoDelMuro(elementoElegido, false);
+  });
+
   /** Los botones de Muros, Medidas, Ver el sonido y Mi sala. */
   function clicEnSeccion(b: HTMLButtonElement): void {
     const ds = b.dataset;
+    if (ds.tog !== undefined) {
+      // Ver el sonido: Reflexiones y Graves se encienden por separado.
+      if (ds.tog === 'reflexiones') vistaSonido = { ...vistaSonido, reflexiones: !vistaSonido.reflexiones };
+      else if (ds.tog === 'graves') vistaSonido = { ...vistaSonido, graves: !vistaSonido.graves };
+      else return;
+      pintarCuerpo();
+      enfocar(`[data-tog="${ds.tog}"]`);
+      refrescarLineas();
+      return;
+    }
     if (ds.superficie !== undefined) {
       const s = ds.superficie as SuperficieSala;
       if (!SUPERFICIES.includes(s)) return;
+      if (s !== superficie) {
+        elementoElegido = null;
+        noCabe = null;
+      }
       superficie = s;
       pintarCuerpo();
       enfocar(`[data-superficie="${s}"]`);
@@ -754,8 +933,33 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
       aplicarSala(conMaterial(e, superficie, ds.material), `[data-material="${ds.material}"]`);
       return;
     }
-    if (ds.elemento !== undefined) {
-      if (esMuro(superficie)) aplicarSala(conElemento(e, superficie, ds.elemento), `[data-elemento="${ds.elemento}"]`);
+    if (ds.cubierta !== undefined) {
+      if (esMuro(superficie)) aplicarSala(conCubierta(e, superficie, ds.cubierta), `[data-cubierta="${ds.cubierta}"]`);
+      return;
+    }
+    if (ds.agregar !== undefined) {
+      const tipo = ds.agregar as TipoElemento;
+      if (!esMuro(superficie) || !TIPOS_ELEMENTO.includes(tipo)) return;
+      const r = conElementoAgregado(e, superficie, tipo);
+      // Sin lugar libre no se agrega nada: el aviso sale en el panel.
+      noCabe = r ? null : { muro: superficie, tipo };
+      if (r) elementoElegido = r.id;
+      aplicarSala(r ? r.e : e, `[data-agregar="${tipo}"]`);
+      return;
+    }
+    if (ds.elegirElemento !== undefined) {
+      // Como en la sala (y en un programa de dibujo): tocar elige, nunca
+      // suelta. Escribir una medida ya lo elige; si el clic lo soltara, el
+      // Supr siguiente no borraría nada. Sueltan Esc, otro muro o la sala.
+      const id = ds.elegirElemento;
+      elementoElegido = id;
+      pintarCuerpo();
+      enfocar(`[data-elegir-elemento="${id}"]`);
+      refrescarLineas();
+      return;
+    }
+    if (ds.quitarElemento !== undefined) {
+      quitarElementoDelMuro(ds.quitarElemento, true);
       return;
     }
     if (ds.alfombra !== undefined) {
@@ -814,6 +1018,10 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     const campo = ds.campo as CampoBotones | undefined;
     const valor = ds.valor;
     if (!campo || !valor || !(campo in CAMPOS_BOTONES) || !CAMPOS_BOTONES[campo].includes(valor)) return;
+    if (CAMPOS_SUBWOOFER.includes(campo)) {
+      cambiarSubwoofers(campo as CampoSubwoofer, valor);
+      return;
+    }
     let nuevo = conOpcion(e, campo, valor);
     if (campo === 'giroParlantes' && valor === 'fijo' && e.giroParlantes !== 'fijo') {
       // Al fijar el ángulo, los parlantes no saltan: parte del que tenían
@@ -924,7 +1132,7 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     controlador = iniciarSala3d({ vista, canvas, etiquetaAngulo, etiquetasCotas }, v0, extrasDe(d0, v0, s0), {
       onArrastrar(objetivo: ObjetivoArrastre, punto: Punto) {
         const nuevo = moverObjeto(e, objetivo, punto, libre);
-        // Modo normal: el rack y la mesa no se mueven.
+        // Modo normal: el rack, la mesa y los subwoofers no se mueven.
         if (nuevo === e) return;
         e = nuevo;
         // Lo que se arrastra pasa a ser el objeto de las cotas de Medidas.
@@ -941,6 +1149,7 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
         if (activa === 'amp') void buscar('amp', false);
       },
       onTocar(objetivo: ObjetivoArrastre) {
+        elementoElegido = null;
         // En Medidas, tocar un objeto lo elige para las cotas y la tabla.
         if (activa === 'medidas') {
           elegido = objetivo;
@@ -953,14 +1162,39 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
         abrir(SECCION_DE_OBJETO[objetivo]);
       },
       onTocarSuperficie(muro: MuroTocado) {
-        superficie = muro;
-        // En Ver el sonido, tocar un muro muestra sus rebotes; si no, abre Muros.
+        tocarMuro(muro);
+      },
+      onArrastrarElemento(id: string, posM: number, alturaM: number) {
+        const nuevo = conElementoMovido(e, id, posM, alturaM);
+        if (nuevo === e) return;
+        e = nuevo;
+        // Lo que se arrastra queda elegido: Supr lo quita.
+        elementoElegido = id;
+        arrastrando = true;
+        moverEnVivo();
+      },
+      onSoltarElemento() {
+        if (!arrastrando) return;
+        arrastrando = false;
+        guardar();
+        refrescar();
+      },
+      onTocarElemento(id: string, muro: MuroTocado) {
+        // En Ver el sonido cuenta como tocar su muro (sus rebotes); si no, el
+        // elemento queda elegido y Muros se abre en su muro, en su fila.
         if (activa === 'sonido') {
-          pintarCuerpo();
-          refrescarLineas();
+          tocarMuro(muro);
           return;
         }
-        abrir('muros');
+        superficie = muro;
+        elementoElegido = id;
+        if (activa === 'muros') {
+          noCabe = null;
+          pintarCuerpo();
+          refrescarLineas();
+        } else abrir('muros');
+        const fila = cuerpo.querySelector<HTMLElement>(`[data-elegir-elemento="${id}"]`);
+        if (fila) desplazarPanelA(fila);
       },
       onInteraccion: interrumpir,
     });
@@ -973,4 +1207,22 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   pintarFrase(s0);
   pintarBotones();
   abrir(activa);
+
+  /** Tocar un muro en la sala (o algo que cuelga de él, fuera de un elemento
+   * suelto): en Ver el sonido muestra sus rebotes; si no, abre Muros. */
+  function tocarMuro(muro: MuroTocado): void {
+    elementoElegido = null;
+    superficie = muro;
+    if (activa === 'sonido') {
+      vistaSonido = { ...vistaSonido, reflexiones: true };
+      pintarCuerpo();
+      refrescarLineas();
+      // Con «Graves» encendido, los rebotes quedan debajo del grave: el panel
+      // baja hasta «Rebote en» (el toque fue en la sala, no en el panel).
+      const rebotes = vistaSonido.graves ? cuerpo.querySelector<HTMLElement>('#lab-superficie') : null;
+      if (rebotes) desplazarPanelA(rebotes);
+      return;
+    }
+    abrir('muros');
+  }
 }
