@@ -13,6 +13,7 @@ import type { ParlanteCat, AmplificadorCat, FuenteCat } from '../../../../packag
 import type { Idioma } from '../../../../packages/data/src/idioma.ts';
 import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
 import type { Sala, DisposicionSala } from '../../../../packages/engine/src/sala.ts';
+import { formaDeAmplificador, formaDeFuente, FORMA_AMPLIFICADOR_POR_DEFECTO, FORMA_FUENTE_POR_DEFECTO } from '../../../../packages/data/src/forma.ts';
 import { evaluarPotencia } from '../../../../packages/engine/src/potencia.ts';
 import { evaluarCarga } from '../../../../packages/engine/src/carga.ts';
 import { evaluarAmortiguamiento } from '../../../../packages/engine/src/amortiguamiento.ts';
@@ -30,8 +31,9 @@ import { NIVEL_MOTOR } from '../vista/analisis.ts';
 import { tituloYSubtextoVeredicto } from '../vista/resultado.ts';
 import type { EtiquetaResultado } from '../vista/resultadosBusqueda.ts';
 import type { CategoriaEquipo, EstadoConfigurador } from './estadoConfigurador.ts';
-import { LIMITES, OPCIONES, ORDEN_EQUIPOS, formaParlanteEfectiva } from './estadoConfigurador.ts';
-import type { CruceEjes } from './geometriaSala3d.ts';
+import { LIMITES, OPCIONES, ORDEN_EQUIPOS, formaParlanteEfectiva, salaDe, disposicionDe } from './estadoConfigurador.ts';
+import type { CruceEjes, DisposicionVisualSala3d } from './geometriaSala3d.ts';
+import { construirDisposicionVisual } from './geometriaSala3d.ts';
 import { botonera, escapar } from './panelComun.ts';
 
 export type Seccion = CategoriaEquipo | 'sub' | 'sala' | 'muros' | 'medidas' | 'sonido' | 'numeros';
@@ -62,6 +64,35 @@ export function resolverEquipo(categoria: CategoriaEquipo, id: string): EquipoEl
   const lista: readonly EquipoElegido[] =
     categoria === 'spk' ? CATALOGO.parlantes : categoria === 'amp' ? CATALOGO.amplificadores : categoria === 'dac' ? CATALOGO.dacs : CATALOGO.streamers;
   return lista.find((x) => x.id === id) ?? null;
+}
+
+/**
+ * Lo que dibuja la sala 3D para un estado: los equipos elegidos con su forma
+ * (la ficha manda; si no la dice, la de Mi sala) y el mobiliario donde quedó o,
+ * si nunca se movió, en su lugar libre (ADR-018). Puro: lo usan el configurador
+ * y su prueba en Chrome, que así compara con el mismo cálculo.
+ */
+export function visualDelConfigurador(est: EstadoConfigurador, d: DisposicionSala = disposicionDe(est)): DisposicionVisualSala3d {
+  const spk = est.spk ? resolverEquipo('spk', est.spk) : null;
+  const amp = est.amp ? resolverEquipo('amp', est.amp) : null;
+  const dac = est.dac ? resolverEquipo('dac', est.dac) : null;
+  const streamer = est.streamer ? resolverEquipo('streamer', est.streamer) : null;
+  const parlante = { presente: spk !== null, forma: formaParlanteEfectiva(spk, est) };
+  return construirDisposicionVisual(
+    salaDe(est),
+    d,
+    est,
+    parlante,
+    parlante,
+    {
+      amplificador: { presente: amp !== null, forma: amp ? formaDeAmplificador(amp) : FORMA_AMPLIFICADOR_POR_DEFECTO },
+      streamer: { presente: streamer !== null, forma: streamer ? formaDeFuente(streamer) : FORMA_FUENTE_POR_DEFECTO },
+      dac: { presente: dac !== null, forma: dac ? formaDeFuente(dac) : FORMA_FUENTE_POR_DEFECTO },
+    },
+    est.posiciones.rack,
+    est.posiciones.mesa,
+    est.posiciones
+  );
 }
 
 export function seccionCompleta(e: EstadoConfigurador, s: Seccion): boolean {

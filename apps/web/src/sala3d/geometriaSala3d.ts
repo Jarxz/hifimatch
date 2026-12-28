@@ -25,6 +25,8 @@ import type { FormaParlante, FormaAmplificador, FormaFuente } from '../../../../
 import { FORMA_PARLANTE_POR_DEFECTO, FORMA_AMPLIFICADOR_POR_DEFECTO, FORMA_FUENTE_POR_DEFECTO } from '../../../../packages/data/src/forma.ts';
 import type { ElementoEnMuro } from './elementosMuro.ts';
 import { esCubierta, piezasDeElementos } from './elementosMuro.ts';
+import type { Huella } from './huellas.ts';
+import { huellasDe, esFija, regionDe, seMontan, seSale, lugarLibreCercano, huellaRack, huellaMesa, huellaSubwoofer } from './huellas.ts';
 
 export type NombreMuro = 'frontal' | 'posterior' | 'izquierdo' | 'derecho';
 
@@ -595,7 +597,7 @@ export function construirDisposicionVisual(
     sub2: subwooferVisual(sala, subPosiciones?.sub2 ?? subwooferPorDefecto(sala, ubicacion, 'sub2'), cantidad === 'dos', cantidad === 'dos'),
   };
 
-  return {
+  const v: DisposicionVisualSala3d = {
     limites,
     muros,
     piso: estadoSala.piso,
@@ -614,6 +616,57 @@ export function construirDisposicionVisual(
     alfombra: alfombraDe(izq, der, disposicion.puntoDulce, sala.anchoM, estadoSala.alfombra ?? true, estadoSala.piso),
     subwoofers,
   };
+  return conMobiliarioUbicado(v, sala, {
+    rack: rackPosicion !== undefined,
+    mesa: mesaPosicion !== undefined,
+    sub1: subPosiciones?.sub1 !== undefined,
+    sub2: subPosiciones?.sub2 !== undefined,
+  });
+}
+
+type Mueble = 'rack' | 'mesa' | 'sub1' | 'sub2';
+
+/**
+ * El mobiliario que nadie movió (rack, subwoofers y comedor, en ese orden)
+ * va a su lugar de siempre si está libre; si ahí se monta con los parlantes,
+ * el mueble, el asiento, un librero o lo que se movió a mano, va al lugar
+ * libre más cercano (ADR-018). Lo movido a mano no se toca aquí: si quedó
+ * montado, lo corre `mobiliarioSinChoques` (`colisiones.ts`). La silueta del
+ * subwoofer que falta también busca lugar, pero no ocupa.
+ */
+function conMobiliarioUbicado(v: DisposicionVisualSala3d, sala: Sala, guardado: Readonly<Record<Mueble, boolean>>): DisposicionVisualSala3d {
+  const fijas: Huella[] = huellasDe(v).filter((h) => esFija(h.id) || guardado[h.id as Mueble] === true);
+  const libre = (h: Huella): boolean => !seSale(h, regionDe(h.id, v)) && !fijas.some((o) => seMontan(h, o));
+
+  let { amplificador, streamer, dac, mesa, subwoofers } = v;
+  if (!v.mueble.visible && !guardado.rack) {
+    const p = lugarLibreCercano(amplificador.posicion, (q) => clampPosicionParlante(q, sala, MARGEN_RACK_M), (q) => libre(huellaRack(q)));
+    if (p !== amplificador.posicion) {
+      // Sin el mueble, el streamer y el DAC van a los lados del rack, en x.
+      amplificador = { ...amplificador, posicion: p };
+      streamer = { ...streamer, posicion: { x: p.x - ANCLA_RACK_SEPARACION_M, y: p.y } };
+      dac = { ...dac, posicion: { x: p.x + ANCLA_RACK_SEPARACION_M, y: p.y } };
+    }
+    fijas.push(huellaRack(p));
+  }
+  for (const k of ['sub1', 'sub2'] as const) {
+    const s = subwoofers[k];
+    if (guardado[k] || !s.visible) continue;
+    const p = lugarLibreCercano(
+      s.posicion,
+      (q) => clampPosicionParlante(q, sala, MARGEN_SUBWOOFER_M),
+      (q) => libre(huellaSubwoofer(k, q, subwoofers.tamano))
+    );
+    const nuevo = p === s.posicion ? s : subwooferVisual(sala, p, s.presente, s.visible);
+    if (nuevo !== s) subwoofers = { ...subwoofers, [k]: nuevo };
+    if (nuevo.presente) fijas.push(huellaSubwoofer(k, nuevo.posicion, subwoofers.tamano, nuevo.anguloRad));
+  }
+  if (v.mesa.visible && !guardado.mesa) {
+    const p = lugarLibreCercano(mesa.posicion, (q) => clampEnLimites(q, v.limites, MARGEN_MESA_M), (q) => libre(huellaMesa(q)));
+    if (p !== mesa.posicion) mesa = { ...mesa, posicion: p };
+  }
+  if (amplificador === v.amplificador && mesa === v.mesa && subwoofers === v.subwoofers) return v;
+  return { ...v, amplificador, streamer, dac, mesa, subwoofers };
 }
 
 /** Color de un punto del mapa de graves (`graves.ts` del motor), el de la

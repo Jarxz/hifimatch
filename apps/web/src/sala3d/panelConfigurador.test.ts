@@ -13,7 +13,9 @@ import {
   fraseResultado,
   resolverEquipo,
   modeloSeccionSub,
+  visualDelConfigurador,
 } from './panelConfigurador.ts';
+import { huellasDe, seMontan } from './huellas.ts';
 import type { CruceEjes } from './geometriaSala3d.ts';
 import { estadoPorDefecto, conCambios, salaDe, disposicionDe } from './estadoConfigurador.ts';
 import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
@@ -319,4 +321,37 @@ test('resolverEquipo busca primero lo hallado en esta página y después el cat�
   const web = construirFuenteWeb('streamer', 'Marca', 'Red 9', { salidaV: null, impedanciaSalidaOhm: null }, null);
   registrarEquipo(web);
   assert.equal(resolverEquipo('streamer', web.id), web);
+});
+
+test('visualDelConfigurador: la forma de la ficha manda y el subwoofer por defecto no se monta en nada (ADR-018)', () => {
+  const columna = CATALOGO.parlantes.find((p) => p.forma === 'columna' && !p.id.startsWith('generico-'))!;
+  const e = conCambios(estadoPorDefecto(), { spk: columna.id, apoyoParlantes: 'mueble', subwoofers: 'uno' });
+  const v = visualDelConfigurador(e);
+  assert.equal(v.parlanteIzq.forma, 'columna');
+  assert.equal(v.parlanteIzq.presente, true);
+  // Uno de columna va en el piso: sin mueble aunque el guardado diga «mueble».
+  assert.equal(v.mueble.visible, false);
+  const huellas = huellasDe(v);
+  const sub = huellas.find((h) => h.id === 'sub1');
+  assert.ok(sub, 'el subwoofer tiene huella');
+  for (const h of huellas) if (h.id !== 'sub1') assert.equal(seMontan(sub, h), false, h.id);
+});
+
+test('visualDelConfigurador: sin parlante, el atril; con uno de internet sin forma, la de Mi sala', () => {
+  const sinNada = visualDelConfigurador(conCambios(estadoPorDefecto(), { formaParlante: 'columna' }));
+  assert.equal(sinNada.parlanteIzq.presente, false);
+  assert.equal(sinNada.parlanteIzq.forma, 'atril');
+  const web = construirParlanteWeb('Marca', 'Torre 9', { sensibilidadDb: 88, impedanciaNominalOhm: 8, impedanciaMinOhm: null, potenciaRecMinW: null, potenciaRecMaxW: null }, null);
+  registrarEquipo(web);
+  const conWeb = visualDelConfigurador(conCambios(estadoPorDefecto(), { spk: web.id, formaParlante: 'columna' }));
+  assert.equal(conWeb.parlanteIzq.presente, true);
+  assert.equal(conWeb.parlanteDer.forma, 'columna');
+});
+
+test('visualDelConfigurador: la disposición que se le pasa manda sobre la del estado', () => {
+  const e = estadoPorDefecto();
+  const d = disposicionDe(e);
+  const otra = { ...d, parlanteIzq: { x: d.parlanteIzq.x + 0.1, y: d.parlanteIzq.y } };
+  assert.deepEqual(visualDelConfigurador(e, otra).parlanteIzq.posicion, otra.parlanteIzq);
+  assert.deepEqual(visualDelConfigurador(e).parlanteIzq.posicion, d.parlanteIzq);
 });

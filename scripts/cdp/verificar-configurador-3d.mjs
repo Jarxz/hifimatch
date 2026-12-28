@@ -14,15 +14,19 @@ const { en } = await imp('apps/web/src/idioma/en.ts');
 const { elegirMatchDelMes } = await imp('apps/web/src/datos/matchDelMes.ts');
 const { construirFuenteWeb, construirParlanteWeb } = await imp('packages/buscador/src/buscador.ts');
 // Lo puro, para comparar la pantalla con el cálculo (mismo resultado en las dos vistas, ADR-013).
-const { leerConfigurador, disposicionDe, salaDe, materialesDe, tratarSuperficie, elementosDe, conMedidaElemento, medidaElemento, limitesDe } = await imp('apps/web/src/sala3d/estadoConfigurador.ts');
+const { leerConfigurador, serializarConfigurador, disposicionDe, salaDe, materialesDe, tratarSuperficie, elementosDe, conMedidaElemento, medidaElemento, limitesDe } = await imp('apps/web/src/sala3d/estadoConfigurador.ts');
 const { seSolapan, rangoCentro } = await imp('apps/web/src/sala3d/elementosMuro.ts');
 const { nombresElementos } = await imp('apps/web/src/sala3d/panelMuros.ts');
 const { subwooferPorDefecto, MARGEN_SUBWOOFER_M } = await imp('apps/web/src/sala3d/geometriaSala3d.ts');
-const { resolverEquipo } = await imp('apps/web/src/sala3d/panelConfigurador.ts');
+const { resolverEquipo, visualDelConfigurador } = await imp('apps/web/src/sala3d/panelConfigurador.ts');
+// Que los objetos no se atraviesen (ADR-018): las huellas y los choques, corridos en Node.
+const { huellasDe, seMontan, penetracion } = await imp('apps/web/src/sala3d/huellas.ts');
+const { aMedidaSinAtravesar, mobiliarioSinChoques } = await imp('apps/web/src/sala3d/colisiones.ts');
+const { destinoDeMedida } = await imp('apps/web/src/sala3d/medidas.ts');
+const { registrarEquipo } = await imp('apps/web/src/datos/registroEquipos.ts');
 const { reflexionesPorSuperficie, tratarResuelve, gravesDe } = await imp('apps/web/src/sala3d/panelSonido.ts');
 const { analizarCompartido, construirSnapshot } = await imp('apps/web/src/vista/analisis.ts');
 const { evaluarFiltroPeine, evaluarAsientoMuroTrasero } = await imp('packages/engine/src/colocacion.ts');
-const { clampPosicionParlante } = await imp('packages/engine/src/sala.ts');
 const { RADIO_ZONA_ESCUCHA_M } = await imp('packages/engine/src/graves.ts');
 const { num } = await imp('apps/web/src/formato/numeros.ts');
 
@@ -40,6 +44,9 @@ const FALSOS = {
 };
 // Un parlante hallado en internet: su ficha no dice si es de estante o de columna (bloque 8d).
 const FALSO_PARLANTE = construirParlanteWeb('Wxqz', 'Torre 5', { sensibilidadDb: 88, impedanciaNominalOhm: 8, impedanciaMinOhm: null, potenciaRecMinW: null, potenciaRecMaxW: null }, 'https://example.com/wxqz');
+
+// Node conoce los mismos equipos de internet que la página: lo que dibuja la sala se calcula igual en los dos lados.
+for (const x of [FALSOS.dac, FALSOS.streamer, FALSO_PARLANTE]) registrarEquipo(x);
 
 let fallas = 0;
 function chequear(nombre, ok, detalle = '') {
@@ -137,15 +144,13 @@ async function deslizar(campo, valor) {
 const pulsado = (campo, valor) => c.evaluarSeguro(`document.querySelector('#cuerpo button[data-campo="${campo}"][data-valor="${valor}"]')?.getAttribute('aria-pressed') ?? null`);
 /** Los botones «Reflexiones» y «Graves» de Ver el sonido: 'true' | 'false' | null. */
 const presTog = (t) => c.evaluarSeguro(`document.querySelector('#cuerpo [data-tog="${t}"]')?.getAttribute('aria-pressed') ?? null`);
-/** Los subwoofers como los dibuja el configurador (`construirDisposicionVisual`). */
-function subsDe(est) {
-  const sala = salaDe(est);
-  const ubicacion = est.ubicacionSubwoofers ?? 'lados';
-  const pos = (cual) => clampPosicionParlante(est.posiciones?.[cual] ?? subwooferPorDefecto(sala, ubicacion, cual), sala, MARGEN_SUBWOOFER_M);
-  return {
-    sub1: { presente: est.subwoofers === 'uno' || est.subwoofers === 'dos', posicion: pos('sub1') },
-    sub2: { presente: est.subwoofers === 'dos', posicion: pos('sub2') },
-  };
+/** Los subwoofers como los dibuja el configurador: la misma función pura (`visualDelConfigurador`). */
+const subsDe = (est) => visualDelConfigurador(est).subwoofers;
+/** Con qué objetos se monta `id` en lo que dibuja la sala para `est` (ADR-018): [] si con ninguno. */
+function montadosCon(est, id) {
+  const hs = huellasDe(visualDelConfigurador(est));
+  const h = hs.find((x) => x.id === id);
+  return h ? hs.filter((o) => o.id !== id && seMontan(h, o)).map((o) => o.id) : [];
 }
 /** +2,9 / −2,9 / 0,0, como el panel. */
 function conSigno(db, idioma) {
@@ -1081,10 +1086,14 @@ try {
   // Medidas: su fila, donde lo pone la maqueta (0,33 m del muro de los parlantes).
   await c.clic('#chips [data-seccion="medidas"]');
   await esperar(400);
-  const p1 = subwooferPorDefecto(salaDe(ee), 'lados', 'sub1');
+  // Donde lo dibuja la sala: el lugar de la maqueta o, si ahí se monta en algo, el libre más cercano (ADR-018).
+  const p1 = visualDelConfigurador(ee).subwoofers.sub1.posicion;
+  const p1Maqueta = subwooferPorDefecto(salaDe(ee), 'lados', 'sub1');
+  info(`subwoofer: la maqueta lo pone en (${p1Maqueta.x.toFixed(3)}, ${p1Maqueta.y.toFixed(3)}) m; la sala lo dibuja en (${p1.x.toFixed(3)}, ${p1.y.toFixed(3)}) m`);
   let f1 = await filaMedidas('sub1');
   chequear('Medidas: el subwoofer tiene su fila; el segundo, todavía no', !!f1 && (await filaMedidas('sub2')) === null, JSON.stringify(f1));
-  chequear('Medidas: el subwoofer a 0,33 m del muro de los parlantes y hacia la derecha', !!f1 && f1[0] === num(p1.x, 2, 'es') && f1[2] === num(p1.y, 2, 'es'), JSON.stringify({ f1, p1 }));
+  chequear('Medidas: el subwoofer donde lo dibuja la sala, junto al parlante derecho', !!f1 && f1[0] === num(p1.x, 2, 'es') && f1[2] === num(p1.y, 2, 'es'), JSON.stringify({ f1, p1 }));
+  chequear('el subwoofer por defecto no se monta en ningún objeto', montadosCon(ee, 'sub1').length === 0, montadosCon(ee, 'sub1').join(', '));
   chequear('Medidas, modo normal: el subwoofer no se escribe (quieto, como el rack)', await c.evaluarSeguro(`!document.getElementById('m-sub1-izq')`));
   // Dos iguales y esquinas opuestas.
   await c.clic('#chips [data-seccion="sub"]');
@@ -1126,9 +1135,10 @@ try {
   chequear('de vuelta en «Esquinas opuestas» para seguir', ee.ubicacionSubwoofers === 'opuestos', ee.ubicacionSubwoofers);
   await c.clic('#chips [data-seccion="medidas"]');
   await esperar(400);
-  const p2 = subwooferPorDefecto(salaDe(ee), 'opuestos', 'sub2');
+  const p2 = visualDelConfigurador(ee).subwoofers.sub2.posicion;
   const f2 = await filaMedidas('sub2');
   chequear('esquinas opuestas: el segundo, en la esquina del fondo a la izquierda', !!f2 && f2[0] === num(p2.x, 2, 'es') && f2[2] === num(p2.y, 2, 'es'), JSON.stringify({ f2, p2 }));
+  chequear('esquinas opuestas: ninguno de los dos se monta en nada', montadosCon(ee, 'sub1').length === 0 && montadosCon(ee, 'sub2').length === 0, [...montadosCon(ee, 'sub1'), ...montadosCon(ee, 'sub2')].join(', '));
   // Mover libre: escribir una medida lo mueve, con el recorte de su tamaño.
   await c.clic('#btn-libre');
   await esperar(300);
@@ -1168,6 +1178,97 @@ try {
   chequear('«Ninguno»: guardado, sin el segundo y sin tamaño a la vista', ee.subwoofers === 'ninguno' && !ee.posiciones.sub2 && !s.completas.includes('sub') && (await c.evaluarSeguro(`!document.querySelector('#cuerpo [data-campo="tamanoSubwoofer"]')`)), JSON.stringify({ n: ee.subwoofers, p2: ee.posiciones.sub2 ?? null }));
   await revisarIdioma('es');
   await revisarAncho('1440 px ES (Subwoofer)', 1440);
+
+  // ================= 8f. Que los objetos no se atraviesen (ADR-018) =================
+  console.log('\n--- 8f. los objetos no se atraviesan ---');
+  /** Escribe una medida en la tabla de Medidas y la confirma con Enter; false si no está ese campo. */
+  async function escribirMedida(id, texto) {
+    const hay = await c.evaluarSeguro(`(() => { const i = document.getElementById(${JSON.stringify(id)}); if (!i) return false; i.focus(); i.select(); return true; })()`);
+    if (!hay) return false;
+    await c.send('Input.insertText', { text: texto });
+    await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await esperar(500);
+    return true;
+  }
+  // 1. El subwoofer, arrastrado contra el parlante derecho: frena al tocarlo, nunca se monta.
+  if (mapaSub.sub1 && mapaSub.parlanteDer) {
+    await restaurar(conSub);
+    await c.clic('#btn-libre');
+    await esperar(150);
+    const p0 = visualDelConfigurador(leerConfigurador(conSub, () => true)).subwoofers.sub1.posicion;
+    // De una vez hasta el otro lado del parlante en pantalla: sin choques, lo atravesaría. (Un
+    // primer arrastre aparte no sirve: si el muro lo frena, el objeto ya no queda bajo el puntero.)
+    const caja = await c.centroDe('#sala3d-canvas');
+    const dentro = (v, a, b) => Math.min(b - 6, Math.max(a + 6, v));
+    const masAlla = {
+      x: dentro(2 * mapaSub.parlanteDer.x - mapaSub.sub1.x, caja.left, caja.left + caja.w),
+      y: dentro(2 * mapaSub.parlanteDer.y - mapaSub.sub1.y, caja.top, caja.top + caja.h),
+    };
+    await c.arrastrar(mapaSub.sub1, masAlla, 12);
+    await esperar(300);
+    ee = await guardadoAhora();
+    const r = ee.posiciones.sub1;
+    const hs = huellasDe(visualDelConfigurador(ee));
+    const hSub = hs.find((h) => h.id === 'sub1');
+    const hDer = hs.find((h) => h.id === 'parlanteDer');
+    const hueco = hSub && hDer ? -penetracion(hSub, hDer) : NaN;
+    info(`subwoofer arrastrado a través del parlante derecho: de (${p0.x.toFixed(3)}, ${p0.y.toFixed(3)}) a (${r?.x.toFixed(3)}, ${r?.y.toFixed(3)}) m; separación con el parlante ${hueco.toFixed(3)} m`);
+    chequear('arrastrar el subwoofer a través del parlante: frena al tocarlo, sin montarse en nada', !!r && Math.hypot(r.x - p0.x, r.y - p0.y) > 0.05 && montadosCon(ee, 'sub1').length === 0 && hueco < 0.05, JSON.stringify({ r, hueco, montados: montadosCon(ee, 'sub1') }));
+    await c.captura('30-sub-contra-parlante-1440-es');
+  } else info('el subwoofer o el parlante derecho no quedaron a la vista: sin prueba de arrastre contra el parlante');
+  // 2. Modo normal: los parlantes, llevados al centro en espejo, frenan contra lo que encuentran.
+  if (mapa.parlanteIzq && mapa.parlanteDer) {
+    await restaurar(base);
+    const b0 = visualDelConfigurador(leerConfigurador(base, () => true));
+    const sep0 = b0.parlanteDer.posicion.x - b0.parlanteIzq.posicion.x;
+    await c.arrastrar(mapa.parlanteIzq, mapa.parlanteDer, 14);
+    await esperar(300);
+    ee = await guardadoAhora();
+    const v2 = visualDelConfigurador(ee);
+    const sep = v2.parlanteDer.posicion.x - v2.parlanteIzq.posicion.x;
+    const choques = ['parlanteIzq', 'parlanteDer', 'mueble'].flatMap((k) => montadosCon(ee, k));
+    info(`modo normal: separación de los parlantes ${sep0.toFixed(3)} → ${sep.toFixed(3)} m${v2.mueble.visible ? ' (sobre el mueble)' : ''}`);
+    chequear('modo normal: llevados al centro, los parlantes se acercan en espejo sin montarse en nada', sep < sep0 - 0.1 && Math.abs(v2.parlanteIzq.posicion.x + v2.parlanteDer.posicion.x - ee.W) < 1e-6 && choques.length === 0, JSON.stringify({ sep0, sep, choques }));
+    await c.captura('31-parlantes-al-centro-1440-es');
+  } else info('los parlantes no quedaron a la vista: sin prueba del espejo');
+  // 3. Medidas: escribir el lugar de un objeto ocupado lo deja junto a él, igual que el cálculo en Node.
+  await restaurar(conSub);
+  await c.clic('#btn-libre');
+  await esperar(150);
+  await c.clic('#chips [data-seccion="medidas"]');
+  await esperar(400);
+  let antesM = await guardadoAhora();
+  const vM = visualDelConfigurador(antesM);
+  const pDer = vM.parlanteDer.posicion;
+  for (const [eje, valor] of [['frente', pDer.y - vM.limites.y0], ['izq', pDer.x - vM.limites.x0]]) {
+    const valorM = Math.round(valor * 100) / 100;
+    const esperado = mobiliarioSinChoques(aMedidaSinAtravesar(antesM, 'sub1', eje, valorM, true, visualDelConfigurador), visualDelConfigurador);
+    const destino = destinoDeMedida(visualDelConfigurador(antesM), 'sub1', eje, valorM, true);
+    const hay = await escribirMedida(`m-sub1-${eje}`, num(valorM, 2, 'es'));
+    ee = await guardadoAhora();
+    const q = ee.posiciones.sub1;
+    const qe = esperado.posiciones.sub1;
+    const ocupado = !!destino && !!qe && Math.hypot(destino.x - qe.x, destino.y - qe.y) > 1e-6;
+    info(`Medidas, subwoofer «${eje}» = ${num(valorM, 2, 'es')} m: el lugar escrito está ${ocupado ? 'ocupado' : 'libre'}; queda en (${q?.x.toFixed(3)}, ${q?.y.toFixed(3)}) m`);
+    chequear(`Medidas, subwoofer «${eje}»: queda donde lo calcula Node (aMedidaSinAtravesar), sin montarse en nada`, hay && !!q && !!qe && Math.abs(q.x - qe.x) < 1e-9 && Math.abs(q.y - qe.y) < 1e-9 && montadosCon(ee, 'sub1').length === 0, JSON.stringify({ q, qe, montados: montadosCon(ee, 'sub1') }));
+    if (eje === 'izq') chequear('Medidas: escribir el lugar del parlante no deja el subwoofer encima (queda junto a él)', ocupado, JSON.stringify({ destino, qe }));
+    antesM = ee;
+  }
+  await c.captura('32-sub-medida-ocupada-1440-es');
+  // 4. Un sistema guardado con el subwoofer encima del parlante: al abrir, pasa al lugar libre más cercano.
+  const encimado = leerConfigurador(conSub, () => true);
+  const vE = visualDelConfigurador(encimado);
+  const montadoTexto = serializarConfigurador({ ...encimado, posiciones: { ...encimado.posiciones, sub1: { ...vE.parlanteDer.posicion } } });
+  const corregido = mobiliarioSinChoques(leerConfigurador(montadoTexto, () => true), visualDelConfigurador);
+  const pc = visualDelConfigurador(corregido).subwoofers.sub1.posicion;
+  await restaurar(montadoTexto);
+  await c.clic('#chips [data-seccion="medidas"]');
+  await esperar(400);
+  const fE = await filaMedidas('sub1');
+  info(`guardado con el subwoofer en el centro del parlante derecho: al abrir, en (${pc.x.toFixed(3)}, ${pc.y.toFixed(3)}) m`);
+  chequear('abrir un sistema con el subwoofer encima del parlante: queda junto a él, como lo calcula Node', !!fE && fE[0] === num(pc.x - vE.limites.x0, 2, 'es') && fE[2] === num(pc.y - vE.limites.y0, 2, 'es') && montadosCon(corregido, 'sub1').length === 0, JSON.stringify({ fE, pc }));
+  await c.captura('33-sub-corregido-al-abrir-1440-es');
 
   // ================= 9. Inglés en el lugar =================
   console.log('\n--- 9. inglés ---');

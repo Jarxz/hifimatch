@@ -17,7 +17,6 @@ import type { DisposicionSala, Punto } from '../../../../packages/engine/src/sal
 import { evaluarAnguloEscucha, evaluarFiltroPeine } from '../../../../packages/engine/src/colocacion.ts';
 import { peorSeveridad } from '../../../../packages/engine/src/tipos.ts';
 import type { AmplificadorCat, FuenteCat, ParlanteCat } from '../../../../packages/data/src/tipos-catalogo.ts';
-import { formaDeAmplificador, formaDeFuente, FORMA_AMPLIFICADOR_POR_DEFECTO, FORMA_FUENTE_POR_DEFECTO } from '../../../../packages/data/src/forma.ts';
 import { construirFuenteWeb } from '../../../../packages/buscador/src/buscador.ts';
 import { registrarEquipo } from '../datos/registroEquipos.ts';
 import type { EquipoCatalogo } from '../datos/buscadorLocal.ts';
@@ -36,7 +35,7 @@ import { analizarCompartido, construirSnapshot } from '../vista/analisis.ts';
 import type { AnalisisCompartido, SnapshotAnalisis } from '../vista/analisis.ts';
 import { modeloListaResultados, modeloBuscando, modeloEstadoBusqueda, modeloPanelManual } from '../vista/resultadosBusqueda.ts';
 import type { EtiquetaResultado } from '../vista/resultadosBusqueda.ts';
-import { construirDisposicionVisual, cruceEjes, anguloHaciaAsientoGrados, lineasReflexion } from './geometriaSala3d.ts';
+import { cruceEjes, anguloHaciaAsientoGrados, lineasReflexion } from './geometriaSala3d.ts';
 import type { CruceEjes, DisposicionVisualSala3d, LineaReflexion } from './geometriaSala3d.ts';
 import { iniciarSala3d, soportaWebgl } from './iniciarSala3d.ts';
 import type { CambioEquipos, ControladorSala3d, CotaEscena, ExtrasEscena, MuroTocado, ObjetivoArrastre, SlotEquipo } from './iniciarSala3d.ts';
@@ -48,7 +47,6 @@ import {
   leerConfigurador,
   serializarConfigurador,
   conCambios,
-  moverObjeto,
   simetrizar,
   requiereMoverLibre,
   salaDe,
@@ -66,7 +64,6 @@ import {
   tratarSuperficie,
   ladoAbierto,
   sinPosiciones,
-  formaParlanteEfectiva,
   conSubwoofers,
   subwoofersQueCambian,
 } from './estadoConfigurador.ts';
@@ -84,6 +81,7 @@ import {
   textoMedida,
   textoCruce,
   esSeccionEquipo,
+  visualDelConfigurador,
 } from './panelConfigurador.ts';
 import type { CampoBotones, CampoDeslizador, Seccion } from './panelConfigurador.ts';
 import { esMuro, modeloSeccionMuros, nombresElementos } from './panelMuros.ts';
@@ -91,7 +89,8 @@ import { modeloSeccionMedidas } from './panelMedidas.ts';
 import { modeloSeccionSonido, reflexionesPorSuperficie, superficieInicial, fuentesDeGraves, gravesDe } from './panelSonido.ts';
 import type { GravesPanel, VistaSonido } from './panelSonido.ts';
 import { modeloSeccionNumeros } from './panelNumeros.ts';
-import { EJES, cotasDe, leerMetros, moverAMedida, posicionDeObjeto } from './medidas.ts';
+import { EJES, cotasDe, leerMetros, posicionDeObjeto } from './medidas.ts';
+import { moverSinAtravesar, aMedidaSinAtravesar, mobiliarioSinChoques } from './colisiones.ts';
 import type { EjeMedida } from './medidas.ts';
 
 /** Qué cae en la sala al elegir cada equipo. */
@@ -205,7 +204,12 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   const movimientoReducido = window.matchMedia('(prefers-reduced-motion: reduce)');
   const punteroFino = window.matchMedia('(pointer: fine)');
 
-  let e: EstadoConfigurador = leerConfigurador(leerGuardado(), (k, id) => resolverEquipo(k, id) !== null);
+  // Lo guardado antes de que los objetos dejaran de atravesarse puede traer
+  // un mueble montado: se corre al abrir (ADR-018).
+  let e: EstadoConfigurador = mobiliarioSinChoques(
+    leerConfigurador(leerGuardado(), (k, id) => resolverEquipo(k, id) !== null),
+    visualDe
+  );
   let libre = requiereMoverLibre(e);
   let activa: Seccion = e.spk === null ? 'spk' : e.amp === null ? 'amp' : 'sala';
   let arrastrando = false;
@@ -226,7 +230,10 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   /** El último «agregar» que no tuvo lugar: el aviso sale en ese muro. */
   let noCabe: { muro: MuroSala; tipo: TipoElemento } | null = null;
 
+  /** Cada cambio pasa por aquí antes de dibujarse: lo movido a mano que el
+   * cambio dejó montado sobre otra cosa se corre al lugar libre más cercano. */
   function guardar(): void {
+    e = mobiliarioSinChoques(e, visualDe);
     try {
       localStorage.setItem(CLAVE_CONFIGURADOR, serializarConfigurador(e));
     } catch {
@@ -268,28 +275,15 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     return a ? construirSnapshot(a, d, e.posiciones.asiento !== undefined, e.lvl, e.genero, idioma) : null;
   }
 
+  /** El dibujo de un estado: el de la escena y el que miran los choques
+   * (`colisiones.ts`, que lo pide para estados de prueba). Sólo lee `est`,
+   * nunca el `e` del momento: por eso sirve también antes de que exista `e`. */
+  function visualDe(est: EstadoConfigurador, d: DisposicionSala = disposicionDe(est)): DisposicionVisualSala3d {
+    return visualDelConfigurador(est, d);
+  }
+
   function visual(d: DisposicionSala): DisposicionVisualSala3d {
-    const spk = spkDe();
-    const amp = ampDe();
-    const dac = dacDe();
-    const streamer = streamerDe();
-    // La ficha manda; si no dice la forma, la que eligió la persona en Mi sala.
-    const parlante = { presente: spk !== null, forma: formaParlanteEfectiva(spk, e) };
-    return construirDisposicionVisual(
-      salaDe(e),
-      d,
-      e,
-      parlante,
-      parlante,
-      {
-        amplificador: { presente: amp !== null, forma: amp ? formaDeAmplificador(amp) : FORMA_AMPLIFICADOR_POR_DEFECTO },
-        streamer: { presente: streamer !== null, forma: streamer ? formaDeFuente(streamer) : FORMA_FUENTE_POR_DEFECTO },
-        dac: { presente: dac !== null, forma: dac ? formaDeFuente(dac) : FORMA_FUENTE_POR_DEFECTO },
-      },
-      e.posiciones.rack,
-      e.posiciones.mesa,
-      e.posiciones
-    );
+    return visualDe(e, d);
   }
 
   /** El cable de los parlantes toma el color del resultado: el peor entre
@@ -759,14 +753,18 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     if (el.type !== 'range' || !campo || !(campo in LIMITES)) return;
     const valor = Number(el.value);
     if (!Number.isFinite(valor)) return;
-    e = conMedida(e, campo, valor);
+    // Achicar la sala (o mover el giro) puede dejar un mueble movido encima
+    // de otra cosa: se corre ya, no recién al soltar el deslizador.
+    e = mobiliarioSinChoques(conMedida(e, campo, valor), visualDe);
     const salida = document.getElementById(`o-${campo}`);
     if (salida) salida.textContent = textoMedida(campo, valor, idioma);
     programarReconstruccion();
   });
 
   /** Escribir una medida en la tabla mueve el objeto (mismo recorte y misma
-   * simetría que arrastrarlo). Un valor que no es una medida vuelve al de antes. */
+   * simetría que arrastrarlo): a lo escrito si ahí está libre; si no, al punto
+   * libre más cercano camino de vuelta (ADR-018). Un valor que no es una
+   * medida vuelve al de antes. */
   function aplicarMedida(input: HTMLInputElement): void {
     const objeto = input.dataset.objeto as ObjetoMovible | undefined;
     const eje = input.dataset.eje as EjeMedida | undefined;
@@ -774,7 +772,7 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     const valor = leerMetros(input.value);
     elegido = objeto;
     if (valor !== null) {
-      const nuevo = moverAMedida(e, visual(disposicionDe(e)), objeto, eje, valor, libre);
+      const nuevo = aMedidaSinAtravesar(e, objeto, eje, valor, libre, visualDe);
       if (nuevo !== e) {
         e = nuevo;
         guardar();
@@ -1131,7 +1129,8 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   if (soportaWebgl()) {
     controlador = iniciarSala3d({ vista, canvas, etiquetaAngulo, etiquetasCotas }, v0, extrasDe(d0, v0, s0), {
       onArrastrar(objetivo: ObjetivoArrastre, punto: Punto) {
-        const nuevo = moverObjeto(e, objetivo, punto, libre);
+        // Hasta tocar lo que se cruce, y deslizándose por él (ADR-018).
+        const nuevo = moverSinAtravesar(e, objetivo, punto, libre, visualDe);
         // Modo normal: el rack, la mesa y los subwoofers no se mueven.
         if (nuevo === e) return;
         e = nuevo;

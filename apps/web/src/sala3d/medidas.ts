@@ -73,14 +73,22 @@ export function filasMedidas(v: DisposicionVisualSala3d, libre: boolean): FilaMe
   return filas;
 }
 
-/** Escribir una medida: el objeto va a esa distancia del muro elegido. Una
- * medida que en este modo no se puede escribir devuelve el mismo estado. */
-export function moverAMedida(e: EstadoConfigurador, v: DisposicionVisualSala3d, objeto: ObjetoMovible, eje: EjeMedida, valorM: number, libre: boolean): EstadoConfigurador {
+/** Adónde iría el centro del objeto con esa distancia al muro elegido;
+ * `null` si en este modo esa medida no se puede escribir. */
+export function destinoDeMedida(v: DisposicionVisualSala3d, objeto: ObjetoMovible, eje: EjeMedida, valorM: number, libre: boolean): Punto | null {
   const p = posicionDeObjeto(v, objeto);
-  if (!p || !editableDe(objeto, libre)[eje] || !Number.isFinite(valorM)) return e;
+  if (!p || !editableDe(objeto, libre)[eje] || !Number.isFinite(valorM)) return null;
   const { x0, x1, y0 } = v.limites;
-  const destino = eje === 'izq' ? { x: x0 + valorM, y: p.y } : eje === 'der' ? { x: x1 - valorM, y: p.y } : { x: p.x, y: y0 + valorM };
-  return moverObjeto(e, objeto, destino, libre);
+  return eje === 'izq' ? { x: x0 + valorM, y: p.y } : eje === 'der' ? { x: x1 - valorM, y: p.y } : { x: p.x, y: y0 + valorM };
+}
+
+/** Escribir una medida: el objeto va a esa distancia del muro elegido. Una
+ * medida que en este modo no se puede escribir devuelve el mismo estado.
+ * Sin mirar lo que hay en el camino: el configurador usa
+ * `aMedidaSinAtravesar` (`colisiones.ts`). */
+export function moverAMedida(e: EstadoConfigurador, v: DisposicionVisualSala3d, objeto: ObjetoMovible, eje: EjeMedida, valorM: number, libre: boolean): EstadoConfigurador {
+  const destino = destinoDeMedida(v, objeto, eje, valorM, libre);
+  return destino ? moverObjeto(e, objeto, destino, libre) : e;
 }
 
 /** Debajo de la tabla, como en la maqueta: lo que más se mira al ubicar
