@@ -169,6 +169,12 @@ function lugarLibre(lista: readonly ElementoEnMuro[], excluirId: string, muro: N
   return null;
 }
 
+/** Los ids que pone `siguienteId` (`e1`, `e2`…): lo leído del navegador con
+ * otro id se descarta (configurador) o invalida el sistema (Mis sistemas). */
+export function esIdElemento(id: unknown): id is string {
+  return typeof id === 'string' && /^e\d+$/.test(id);
+}
+
 export function siguienteId(lista: readonly ElementoEnMuro[]): string {
   let max = 0;
   for (const el of lista) {

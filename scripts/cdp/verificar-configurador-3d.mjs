@@ -7,6 +7,7 @@ import { mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const imp = (p) => import(pathToFileURL(join(RAIZ, p)).href);
 const { es } = await imp('apps/web/src/idioma/es.ts');
@@ -14,7 +15,7 @@ const { en } = await imp('apps/web/src/idioma/en.ts');
 const { elegirMatchDelMes } = await imp('apps/web/src/datos/matchDelMes.ts');
 const { construirFuenteWeb, construirParlanteWeb } = await imp('packages/buscador/src/buscador.ts');
 // Lo puro, para comparar la pantalla con el cálculo (mismo resultado en las dos vistas, ADR-013).
-const { leerConfigurador, serializarConfigurador, disposicionDe, salaDe, materialesDe, tratarSuperficie, elementosDe, conMedidaElemento, medidaElemento, limitesDe } = await imp('apps/web/src/sala3d/estadoConfigurador.ts');
+const { leerConfigurador, serializarConfigurador, estadoPorDefecto, disposicionDe, salaDe, materialesDe, tratarSuperficie, elementosDe, conMedidaElemento, medidaElemento, limitesDe } = await imp('apps/web/src/sala3d/estadoConfigurador.ts');
 const { seSolapan, rangoCentro } = await imp('apps/web/src/sala3d/elementosMuro.ts');
 const { nombresElementos } = await imp('apps/web/src/sala3d/panelMuros.ts');
 const { subwooferPorDefecto, MARGEN_SUBWOOFER_M } = await imp('apps/web/src/sala3d/geometriaSala3d.ts');
@@ -24,6 +25,10 @@ const { huellasDe, seMontan, penetracion } = await imp('apps/web/src/sala3d/huel
 const { aMedidaSinAtravesar, mobiliarioSinChoques } = await imp('apps/web/src/sala3d/colisiones.ts');
 const { destinoDeMedida } = await imp('apps/web/src/sala3d/medidas.ts');
 const { registrarEquipo } = await imp('apps/web/src/datos/registroEquipos.ts');
+// Mis sistemas desde la sala 3D (ADR-019): guardar y abrir con las mismas funciones que la página.
+const { leerSistemas } = await imp('apps/web/src/datos/sistemasGuardados.ts');
+const { configDesdeConfigurador, configuradorDesdeConfig } = await imp('apps/web/src/sala3d/sistemasSala3d.ts');
+const { nombreSugerido } = await imp('apps/web/src/vista/sistemas.ts');
 const { reflexionesPorSuperficie, tratarResuelve, gravesDe } = await imp('apps/web/src/sala3d/panelSonido.ts');
 const { analizarCompartido, construirSnapshot } = await imp('apps/web/src/vista/analisis.ts');
 const { evaluarFiltroPeine, evaluarAsientoMuroTrasero } = await imp('packages/engine/src/colocacion.ts');
@@ -268,22 +273,26 @@ async function revisarAncho(nombre, ancho) {
   const r = await c.evaluarSeguro(`(() => {
     const doc = document.documentElement;
     const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-    const sel = '#panel button, #panel label, #panel p, #panel output, #panel a, #tools button, #tb button, #frase b, #frase small, .marca a, .marca p';
+    const sel = '#panel button, #panel label, #panel p, #panel output, #panel a, #tools button, #tb button, #frase b, #frase small, .marca a, .marca h1';
     // El texto sólo para lectores de pantalla (.oculto) se recorta a propósito.
     const cortados = [...document.querySelectorAll(sel)].filter((el) => visible(el) && el.scrollWidth > el.clientWidth + 1 && !el.closest('#chips') && !el.closest('.oculto'))
       .map((el) => (el.id || el.className || el.tagName) + ':' + el.textContent.trim().slice(0, 24) + ' (' + el.scrollWidth + '>' + el.clientWidth + ')');
     const fuera = [...document.querySelectorAll('#top *, #tools *, #frase *, #pie *')].filter((el) => visible(el)).filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && (b.left < -1 || b.right > innerWidth + 1); })
       .map((el) => (el.id || el.className || el.tagName) + ':' + el.textContent.trim().slice(0, 20));
     const chicos = [...document.querySelectorAll('#panel button, #tools button, #tb button, #pie a')].filter(visible).filter((el) => { const b = el.getBoundingClientRect(); return b.height < 44 || b.width < 44; }).length;
+    // Las etiquetas de las cifras (Medidas, Los números): una cifra larga no las deja de una palabra por línea.
+    const lineas = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
+    const angostas = [...document.querySelectorAll('#panel .cifras dt')].filter(visible).map((dt) => ({ t: dt.textContent.trim().slice(0, 28), n: lineas(dt) })).filter((x) => x.n > 3).map((x) => x.t + ' (' + x.n + ' líneas)');
     const v = document.getElementById('vista').getBoundingClientRect();
     const p = document.getElementById('panel').getBoundingClientRect();
-    return { desborde: doc.scrollWidth - doc.clientWidth, alto: doc.scrollHeight - doc.clientHeight, corrida: Math.round(window.scrollY), cortados, fuera, chicos, vista: [Math.round(v.left), Math.round(v.top), Math.round(v.width), Math.round(v.height)], panel: [Math.round(p.left), Math.round(p.top), Math.round(p.width), Math.round(p.height)] };
+    return { desborde: doc.scrollWidth - doc.clientWidth, alto: doc.scrollHeight - doc.clientHeight, corrida: Math.round(window.scrollY), cortados, fuera, chicos, angostas, vista: [Math.round(v.left), Math.round(v.top), Math.round(v.width), Math.round(v.height)], panel: [Math.round(p.left), Math.round(p.top), Math.round(p.width), Math.round(p.height)] };
   })()`);
   chequear(`${nombre}: sin desplazamiento lateral`, r.desborde <= 1, `desborde=${r.desborde}px`);
   // El body no se desplaza, pero un foco o un scrollIntoView sí corren la página si algo
   // la alarga (un .oculto sin contenedor posicionado quedaba bajo el borde de la ventana).
   chequear(`${nombre}: la página no queda más alta que la pantalla ni corrida`, r.alto <= 1 && r.corrida === 0, `sobra=${r.alto}px corrida=${r.corrida}px`);
   chequear(`${nombre}: ningún texto cortado`, r.cortados.length === 0, r.cortados.join(' | '));
+  chequear(`${nombre}: ninguna etiqueta de las cifras en más de tres líneas`, r.angostas.length === 0, r.angostas.join(' | '));
   chequear(`${nombre}: nada de la barra superior, las herramientas, la frase ni el pie fuera de la pantalla`, r.fuera.length === 0, r.fuera.join(' | '));
   if (ancho < 820) chequear(`${nombre}: la sala arriba y el panel abajo`, r.panel[1] >= r.vista[1] + r.vista[3] - 1, `vista=${r.vista} panel=${r.panel}`);
   else chequear(`${nombre}: la sala a la izquierda y el panel a la derecha`, r.panel[0] >= r.vista[0] + r.vista[2] - 1, `vista=${r.vista} panel=${r.panel}`);
@@ -1270,6 +1279,364 @@ try {
   chequear('abrir un sistema con el subwoofer encima del parlante: queda junto a él, como lo calcula Node', !!fE && fE[0] === num(pc.x - vE.limites.x0, 2, 'es') && fE[2] === num(pc.y - vE.limites.y0, 2, 'es') && montadosCon(corregido, 'sub1').length === 0, JSON.stringify({ fE, pc }));
   await c.captura('33-sub-corregido-al-abrir-1440-es');
 
+  // ================= 8g. Mis sistemas (ADR-019) =================
+  console.log('\n--- 8g. Mis sistemas ---');
+  const CLAVE_SISTEMAS = 'cadena.sistemas';
+  /** Lo que muestra el cuadro de Mis sistemas de la sala 3D. */
+  const cuadro = () =>
+    c.evaluarSeguro(`(() => {
+      const d = document.getElementById('dlg-sistema');
+      const err = document.getElementById('gs-error');
+      const b = d.getBoundingClientRect();
+      return {
+        abierto: d.open,
+        titulo: document.getElementById('dlg-sistema-titulo').textContent,
+        texto: document.getElementById('dlg-sistema-cuerpo').textContent,
+        nombre: document.getElementById('gs-nombre')?.value ?? null,
+        foco: document.activeElement?.id ?? null,
+        error: err && !err.classList.contains('hidden') ? err.textContent : null,
+        caja: [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)],
+        ventana: [innerWidth, innerHeight],
+      };
+    })()`);
+  /** La lista guardada, leída en Node con la misma función que usa la página (`leerSistemas`). */
+  const textoSistemas = () => c.evaluarSeguro(`localStorage.getItem(${JSON.stringify(CLAVE_SISTEMAS)})`);
+  const listaDe = (texto) => leerSistemas({ getItem: (k) => (k === CLAVE_SISTEMAS ? texto : null), setItem() {} });
+  const existeEnCatalogo = (k, id) => resolverEquipo(k, id) !== null;
+  /** Igualdad sin importar el orden de las claves ni las que valen `undefined`. */
+  const igual = (a, b) => isDeepStrictEqual(JSON.parse(JSON.stringify(a ?? null)), JSON.parse(JSON.stringify(b ?? null)));
+  const difiere = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter((k) => !igual(a?.[k], b?.[k])).join(', ');
+  /** Una tecla de verdad. Enter necesita su carácter (`text: '\r'`): sin él, Chrome dispara el
+   * keydown pero el formulario no se envía (el envío implícito sale del carácter, no del keydown). */
+  async function tecla(key, code, windowsVirtualKeyCode, text) {
+    await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, ...(text ? { text, unmodifiedText: text } : {}) });
+    await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });
+  }
+  const enMisSistemas = `!location.pathname.endsWith('sala3d.html') && document.readyState === 'complete' && !!document.getElementById('s-sistemas')?.classList.contains('active')`;
+
+  // 1. Sin parlantes ni amplificador: el cuadro dice qué falta.
+  await c.evaluarSeguro(`localStorage.removeItem(${JSON.stringify(CLAVE_SISTEMAS)}); true`);
+  await restaurar(serializarConfigurador(estadoPorDefecto()));
+  const pie = await c.evaluarSeguro(`[document.getElementById('btn-guardar-sistema')?.textContent.trim(), document.getElementById('ir-sistemas')?.textContent.trim(), document.getElementById('ir-sistemas')?.getAttribute('href')].join('|')`);
+  chequear('el pie ofrece «Guardar» y «Mis sistemas»', pie === `${es.sala3d.botonGuardar}|${es.sala3d.misSistemas}|./#sistemas`, pie);
+  await c.clic('#btn-guardar-sistema');
+  await esperar(300);
+  let dq = await cuadro();
+  chequear('Guardar sin parlantes ni amplificador: el cuadro dice qué falta, sin campo de nombre', dq.abierto && dq.titulo === es.sistemas.guardarTitulo && dq.texto.includes(es.sistemas.error['sin-equipos']) && dq.nombre === null, `${dq.titulo} · ${dq.texto.slice(0, 60)}`);
+  await c.captura('34-guardar-sin-equipos-1440-es');
+  await c.clic('#dlg-sistema [data-popup-accion="cerrar"]');
+  await esperar(250);
+  chequear('«Cerrar» cierra el cuadro', !(await cuadro()).abierto);
+
+  // 2. Con un equipo hallado en internet: todavía no se puede guardar (como en la vista simple).
+  await restaurar(base);
+  await c.clic('#chips [data-seccion="dac"]');
+  await esperar(300);
+  await escribir('Zzyx');
+  await esperar(250);
+  await escribir(' Qwfp 9', false);
+  await esperar(1400);
+  if ((await estado()).guardado?.dac !== FALSOS.dac.id && (await items()).some((x) => x.id === FALSOS.dac.id)) await c.clic(`#res .resultado-item[data-elegir-id="${FALSOS.dac.id}"]`);
+  await esperar(1900); // la vuelta sola a la vista general, antes de abrir el cuadro
+  chequear('un DAC hallado en internet queda elegido', (await estado()).guardado?.dac === FALSOS.dac.id);
+  await c.clic('#btn-guardar-sistema');
+  await esperar(300);
+  dq = await cuadro();
+  chequear('Guardar con un equipo hallado en internet: el cuadro dice que todavía no se puede guardar', dq.abierto && dq.texto.includes(es.sistemas.error['equipo-fuera-de-catalogo']) && dq.nombre === null, dq.texto.slice(0, 80));
+  await tecla('Escape', 'Escape', 27);
+  await esperar(250);
+  chequear('Esc cierra el cuadro y el sistema queda igual', !(await cuadro()).abierto && (await estado()).guardado?.dac === FALSOS.dac.id);
+  chequear('ninguno de los dos intentos guardó algo', (await textoSistemas()) === null);
+
+  // 3. Un sistema con todo lo de la sala 3D: lo guardado es lo que calcula Node.
+  const rico = serializarConfigurador({
+    ...leerConfigurador(base, () => true),
+    dac: null,
+    muroIzquierdo: 'madera',
+    elementoMuroPosterior: 'cortina',
+    elementos: [
+      { id: 'e1', muro: 'frontal', tipo: 'televisor', posM: 2.1, alturaM: 1.2 },
+      { id: 'e2', muro: 'izquierdo', tipo: 'librero', posM: 1.6, alturaM: 1 },
+    ],
+    alfombra: false,
+    giroParlantes: 'fijo',
+    giroParlantesGrados: 20,
+    subwoofers: 'dos',
+    tamanoSubwoofer: 'grande',
+    ubicacionSubwoofers: 'opuestos',
+    posiciones: { asiento: { x: 2.1, y: 2.3 }, sub1: { x: 0.4, y: 0.4 } },
+  });
+  const eRico = mobiliarioSinChoques(leerConfigurador(rico, existeEnCatalogo), visualDelConfigurador);
+  await restaurar(rico);
+  await c.clic('#btn-guardar-sistema');
+  await esperar(300);
+  dq = await cuadro();
+  const sugerido = nombreSugerido(resolverEquipo('spk', eRico.spk).nombre, resolverEquipo('amp', eRico.amp).nombre);
+  chequear('Guardar: propone «parlante + amplificador», con el foco en el nombre', dq.abierto && dq.nombre === sugerido && dq.foco === 'gs-nombre', JSON.stringify({ nombre: dq.nombre, sugerido, foco: dq.foco }));
+  await c.evaluarSeguro(`(() => { document.getElementById('gs-nombre').value = '   '; return true; })()`);
+  await c.clic('#dlg-sistema button[type="submit"]');
+  await esperar(250);
+  dq = await cuadro();
+  chequear('un nombre vacío no se guarda: el cuadro lo dice y sigue abierto', dq.abierto && dq.error === es.sistemas.error['nombre-vacio'] && (await textoSistemas()) === null, dq.error ?? '(sin aviso)');
+  const NOMBRE = 'Sala de prueba 3D';
+  await c.evaluarSeguro(`(() => { const i = document.getElementById('gs-nombre'); i.focus(); i.select(); return true; })()`);
+  await c.send('Input.insertText', { text: NOMBRE });
+  await tecla('Enter', 'Enter', 13, '\r');
+  await esperar(400);
+  dq = await cuadro();
+  chequear('Enter guarda y el cuadro lo confirma', dq.abierto && dq.titulo === es.sistemas.guardadoTitulo && dq.texto.includes(es.sistemas.guardadoTexto({ nombre: NOMBRE })), `${dq.titulo} · ${dq.texto.slice(0, 70)}`);
+  await c.captura('35-sistema-guardado-1440-es');
+  const lista3d = listaDe(await textoSistemas());
+  const s3d = lista3d[0];
+  const esperado3d = configDesdeConfigurador(eRico);
+  chequear('lo guardado es el sistema de la sala, igual al cálculo en Node (configDesdeConfigurador)', lista3d.length === 1 && s3d?.nombre === NOMBRE && esperado3d.ok && igual(s3d.config, esperado3d.config), difiere(s3d?.config, esperado3d.config));
+  const k3d = s3d?.config ?? {};
+  chequear('lo guardado trae lo de la sala 3D: subwoofers, elementos del muro, alfombra, giro, asiento y subwoofer movidos', k3d.subwoofers === 'dos' && k3d.tamanoSubwoofer === 'grande' && k3d.elementos?.length === 2 && k3d.alfombra === false && k3d.giroParlantesGrados === 20 && k3d.candadoAbierto === true && !!k3d.posicionAsiento && !!k3d.posicionSub1, JSON.stringify({ subwoofers: k3d.subwoofers, elementos: k3d.elementos?.length, alfombra: k3d.alfombra, giro: k3d.giroParlantesGrados, candado: k3d.candadoAbierto, sub1: k3d.posicionSub1 }));
+
+  // 4. «Ver mis sistemas»: la lista de la web, con «Abrir» (la sala 3D) y «Vista simple».
+  await c.clic('#dlg-sistema [data-popup-accion="ir-sistemas"]');
+  await c.esperarHasta(enMisSistemas, { etiqueta: 'Mis sistemas desde el cuadro' });
+  await esperar(300);
+  const enLista = await c.evaluarSeguro(`({ hash: location.hash, tarjetas: [...document.querySelectorAll('#sis-lista .sis-tarjeta')].map((a) => ({ nombre: a.querySelector('.sis-nombre')?.textContent ?? '', botones: [...a.querySelectorAll('.sis-acciones button')].map((b) => b.textContent.trim()) })) })`);
+  chequear('«Ver mis sistemas» abre la lista de la web, sin «#sistemas» en la dirección', enLista.hash === '' && enLista.tarjetas.length === 1 && enLista.tarjetas[0].nombre === NOMBRE, JSON.stringify(enLista));
+  chequear('la tarjeta ofrece «Abrir» (la sala 3D), «Vista simple» y «Eliminar»', igual(enLista.tarjetas[0]?.botones, [es.sistemas.abrir, es.sistemas.abrirSimple, es.sistemas.eliminar]), JSON.stringify(enLista.tarjetas[0]?.botones));
+  await c.captura('36-mis-sistemas-web-1440-es');
+
+  // 5. «Abrir»: la sala 3D con ese sistema, ya puesto, aunque el configurador tenga otra sala.
+  await c.evaluarSeguro(`localStorage.setItem(${JSON.stringify(CLAVE)}, ${JSON.stringify(serializarConfigurador(estadoPorDefecto()))}); true`);
+  await c.clic(`#sis-lista [data-sis-abrir="${s3d.id}"]`);
+  await c.esperarHasta(`location.pathname.endsWith('sala3d.html') && document.readyState === 'complete'`, { etiqueta: 'la sala 3D desde Mis sistemas' });
+  await esperarPagina();
+  const nav = await c.evaluarSeguro(`({ pedida: performance.getEntriesByType('navigation')[0]?.name ?? '', ahora: location.href })`);
+  chequear('«Abrir» lleva a la sala 3D con ese sistema (sala3d.html?sistema=…)', nav.pedida.endsWith(`/sala3d.html?sistema=${encodeURIComponent(s3d.id)}`), nav.pedida);
+  chequear('la dirección queda sin la consulta: recargar no vuelve a abrir el guardado', nav.ahora === `${BASE}/sala3d.html`, nav.ahora);
+  const abierto = await guardadoAhora();
+  const esperadoAbierto = mobiliarioSinChoques(configuradorDesdeConfig(s3d.config, existeEnCatalogo), visualDelConfigurador);
+  chequear('abre con todo lo guardado, igual al cálculo en Node (configuradorDesdeConfig)', igual(abierto, esperadoAbierto), difiere(abierto, esperadoAbierto));
+  chequear('ida y vuelta sin perder nada: lo abierto es la sala que se guardó', igual(abierto, eRico), difiere(abierto, eRico));
+  s = await estado();
+  chequear('abre en Mi sala, con la frase del resultado', s.activa === 'sala' && ['ok', 'warn', 'alert'].includes(s.tono), `${s.activa} · ${s.titulo}`);
+  await c.captura('37-abierto-desde-mis-sistemas-1440-es');
+  await recargar();
+  chequear('recargar conserva el sistema abierto', igual(await guardadoAhora(), esperadoAbierto));
+
+  // 6. Un sistema guardado antes del cambio: sin lo de la sala 3D y con un librero como «elemento» del muro.
+  const crudoLista = JSON.parse(await textoSistemas());
+  const { formaParlante: _f, alfombra: _a, giroParlantes: _g, giroParlantesGrados: _gg, subwoofers: _su, tamanoSubwoofer: _t, ubicacionSubwoofers: _u, elementos: _el, posicionSub1: _p1, posicionSub2: _p2, ...previo } = s3d.config;
+  const viejo = { id: 'sistema-de-antes', nombre: 'Guardado antes del cambio', guardadoEn: s3d.guardadoEn - 86400000, config: { ...previo, elementoMuroIzquierdo: 'librero' } };
+  const listaConViejo = JSON.stringify({ version: crudoLista.version, sistemas: [...crudoLista.sistemas, viejo] });
+  await c.evaluarSeguro(`localStorage.setItem(${JSON.stringify(CLAVE_SISTEMAS)}, ${JSON.stringify(listaConViejo)}); true`);
+  const sViejo = listaDe(listaConViejo).find((x) => x.id === viejo.id);
+  chequear('el sistema de antes sigue siendo válido, con la misma versión de la lista (2)', !!sViejo && crudoLista.version === 2, `versión ${crudoLista.version}`);
+  await c.navegar(`${BASE}/sala3d.html?sistema=${encodeURIComponent(viejo.id)}`);
+  await esperarPagina();
+  const eViejo = await guardadoAhora();
+  const esperadoViejo = sViejo ? mobiliarioSinChoques(configuradorDesdeConfig(sViejo.config, existeEnCatalogo), visualDelConfigurador) : null;
+  const d0 = estadoPorDefecto();
+  chequear('el sistema de antes abre en la sala 3D igual que el cálculo en Node', igual(eViejo, esperadoViejo), difiere(eViejo, esperadoViejo));
+  chequear('lo que no guardaba toma lo de una sala nueva (subwoofer, alfombra, giro)', eViejo.subwoofers === d0.subwoofers && eViejo.alfombra === d0.alfombra && eViejo.giroParlantes === d0.giroParlantes && eViejo.giroParlantesGrados === d0.giroParlantesGrados, JSON.stringify({ subwoofers: eViejo.subwoofers, alfombra: eViejo.alfombra, giro: eViejo.giroParlantes }));
+  chequear('su librero pasa a ser un elemento suelto del muro izquierdo, con el muro liso', eViejo.elementoMuroIzquierdo === 'liso' && eViejo.elementos.filter((x) => x.muro === 'izquierdo' && x.tipo === 'librero').length === 1, JSON.stringify({ cubierta: eViejo.elementoMuroIzquierdo, elementos: eViejo.elementos }));
+  chequear('abrir un sistema no cambia la lista guardada', (await textoSistemas()) === listaConViejo);
+  await c.captura('38-sistema-de-antes-1440-es');
+
+  // 7. «Mis sistemas» del pie y «Vista simple»: el mismo sistema en la vista simple, en Resultado.
+  await c.clic('#ir-sistemas');
+  await c.esperarHasta(enMisSistemas, { etiqueta: 'Mis sistemas desde el pie' });
+  await esperar(300);
+  chequear('«Mis sistemas», en el pie de la sala 3D, abre la lista con los dos sistemas', (await c.evaluarSeguro(`document.querySelectorAll('#sis-lista .sis-tarjeta').length`)) === 2);
+  await c.clic(`#sis-lista [data-sis-simple="${s3d.id}"]`);
+  await c.esperarHasta(`!!document.getElementById('s-results')?.classList.contains('active')`, { etiqueta: 'Resultado de la vista simple' });
+  await esperar(500);
+  const enSimple = await c.evaluarSeguro(`({ ruta: location.pathname, cadena: document.querySelector('#res-sum dd[data-clave="cadena"]')?.textContent ?? '', espacio: document.querySelector('#res-sum dd[data-clave="espacio"]')?.textContent ?? '' })`);
+  const spk3d = resolverEquipo('spk', s3d.config.spk).nombre;
+  const amp3d = resolverEquipo('amp', s3d.config.amp).nombre;
+  chequear('«Vista simple» abre ese sistema en la vista simple, en Resultado', !enSimple.ruta.endsWith('sala3d.html') && enSimple.cadena.includes(spk3d) && enSimple.cadena.includes(amp3d) && enSimple.espacio.startsWith(num(s3d.config.W, 1, 'es')), JSON.stringify(enSimple));
+  await c.captura('39-vista-simple-desde-mis-sistemas-1440-es');
+
+  // ================= 8h. La portada abre la sala 3D (ADR-020) =================
+  console.log('\n--- 8h. la portada ---');
+  const delMes = elegirMatchDelMes(new Date());
+  const enSala3d = `location.pathname.endsWith('/sala3d.html') && document.readyState === 'complete' && document.querySelectorAll('#chips [data-seccion]').length > 0`;
+  const pantalla = () => c.evaluarSeguro(`({ ruta: location.pathname, consulta: location.search, hash: location.hash, activa: document.querySelector('section.screen.active')?.id ?? null })`);
+  const enIndex = (p) => !p.ruta.endsWith('sala3d.html');
+  const textoGuardado = () => c.evaluarSeguro(`localStorage.getItem(${JSON.stringify(CLAVE)})`);
+  const conEjemplo = `(() => { const g = JSON.parse(localStorage.getItem(${JSON.stringify(CLAVE)}) ?? 'null'); return !!g && g.spk === ${JSON.stringify(delMes.parlanteId)} && g.amp === ${JSON.stringify(delMes.amplificadorId)} && g.dac === ${JSON.stringify(delMes.dacId ?? null)} && g.streamer === ${JSON.stringify(delMes.streamerId ?? null)}; })()`;
+  /** La portada recién cargada (nunca del bfcache): nadie entró todavía a la vista simple. */
+  async function portadaNueva(idioma = 'es') {
+    await c.navegar(`${BASE}/index.html?r=${Math.random().toString(36).slice(2)}`);
+    await c.evaluarSeguro(`localStorage.setItem('cadena.idioma', ${JSON.stringify(idioma)}); true`);
+    await c.navegar(`${BASE}/index.html?r=${Math.random().toString(36).slice(2)}`);
+    await c.esperarHasta(`document.getElementById('s-splash').classList.contains('active') && !document.getElementById('btn-probar-ejemplo').hidden`, { etiqueta: 'portada' });
+    await esperar(300);
+  }
+  /** Un clic que lleva a la sala 3D, y la sala lista. */
+  async function aSala3d(selector, etiqueta) {
+    await c.clic(selector);
+    await c.esperarHasta(enSala3d, { etiqueta });
+    await esperarPagina();
+    return pantalla();
+  }
+
+  // 1. «Configurar mi sistema»: la sala 3D, con lo que tenía.
+  const antesDePortada = await textoGuardado();
+  await portadaNueva('es');
+  chequear('la portada ofrece «Vista simple, sin 3D» junto a «Configurar mi sistema»', (await c.evaluarSeguro(`document.getElementById('btn-vista-simple')?.textContent.trim()`)) === es.splash.pcVistaSimple && (await c.evaluarSeguro(`document.getElementById('btn-vista-simple').closest('.pc-acciones') === document.getElementById('btn-entrar').closest('.pc-acciones')`)) === true);
+  await c.captura('40-portada-1440-es');
+  let p = await aSala3d('#btn-entrar', 'sala 3D desde «Configurar mi sistema»');
+  chequear('«Configurar mi sistema» abre la sala 3D, sin consulta', p.ruta.endsWith('/sala3d.html') && p.consulta === '', JSON.stringify(p));
+  chequear('la sala abre con lo que tenía', igual(JSON.parse(await textoGuardado()), JSON.parse(antesDePortada)));
+
+  // 2. «Probar un ejemplo»: la sala 3D arma el sistema del mes, sin tocar la sala. Se parte
+  // de una sala propia y sin equipos: así se ve que el ejemplo pone los equipos y deja la sala.
+  await restaurar(serializarConfigurador({ ...estadoPorDefecto(), W: 4.2, L: 5.6, piso: 'porcelanato' }));
+  await portadaNueva('es');
+  p = await aSala3d('#btn-probar-ejemplo', 'sala 3D desde «Probar un ejemplo»');
+  chequear('«Probar un ejemplo» abre la sala 3D y la consulta del ejemplo se va', p.ruta.endsWith('/sala3d.html') && p.consulta === '', JSON.stringify(p));
+  try {
+    await c.esperarHasta(conEjemplo, { etiqueta: 'el ejemplo armado', ms: 12000 });
+  } catch {}
+  const eEjemplo = await guardadoAhora();
+  chequear('la sala arma el sistema del mes completo', (await c.evaluarSeguro(conEjemplo)) === true, JSON.stringify({ spk: eEjemplo.spk, amp: eEjemplo.amp, dac: eEjemplo.dac, streamer: eEjemplo.streamer }));
+  chequear('el ejemplo no cambia la sala', eEjemplo.W === 4.2 && eEjemplo.L === 5.6 && eEjemplo.piso === 'porcelanato', JSON.stringify({ W: eEjemplo.W, L: eEjemplo.L, piso: eEjemplo.piso }));
+  await c.captura('41-ejemplo-desde-la-portada-1440-es');
+  const textoEjemplo = await textoGuardado();
+  await recargar();
+  chequear('recargar no vuelve a armar el ejemplo (sin consulta, todo igual)', (await c.evaluarSeguro('location.search')) === '' && (await textoGuardado()) === textoEjemplo);
+
+  // 3. «Vista simple, sin 3D»: los formularios; ya dentro, «Configurar» del menú sigue en ellos.
+  await portadaNueva('es');
+  await c.clic('#btn-vista-simple');
+  await esperar(500);
+  p = await pantalla();
+  chequear('«Vista simple, sin 3D» abre los formularios', enIndex(p) && p.activa === 's-config', JSON.stringify(p));
+  await c.evaluarSeguro(`window.ir('info'); true`);
+  await esperar(500);
+  await c.clic('#s-info .head-nav-btn[data-nav-ir="config"]');
+  await esperar(500);
+  p = await pantalla();
+  chequear('dentro de la vista simple, «Configurar» del menú vuelve a los formularios', enIndex(p) && p.activa === 's-config', JSON.stringify(p));
+  await c.evaluarSeguro(`window.ir('splash'); true`);
+  await esperar(500);
+  p = await aSala3d('#btn-entrar', 'sala 3D desde la portada, después de la vista simple');
+  chequear('y la portada sigue abriendo la sala 3D', p.ruta.endsWith('/sala3d.html'), JSON.stringify(p));
+
+  // 4. Sin haber entrado a la vista simple: «Configurar» del menú, «Construye tu cadena» y Mis sistemas.
+  await portadaNueva('es');
+  p = await aSala3d('#s-splash .head-nav-btn[data-nav-ir="config"]', 'sala 3D desde el menú');
+  chequear('«Configurar» del menú abre la sala 3D', p.ruta.endsWith('/sala3d.html') && p.consulta === '', JSON.stringify(p));
+  await portadaNueva('es');
+  p = await aSala3d('#s-splash .pc-banda [data-nav-ir="config"]', 'sala 3D desde «Construye tu cadena»');
+  chequear('«Construye tu cadena» abre la sala 3D', p.ruta.endsWith('/sala3d.html'), JSON.stringify(p));
+  await portadaNueva('es');
+  await c.evaluarSeguro(`window.ir('sistemas'); true`);
+  await esperar(500);
+  p = await aSala3d('#s-sistemas .sis-cab [data-nav-ir="config"]', 'sala 3D desde «Nuevo sistema»');
+  chequear('«Nuevo sistema +» de Mis sistemas abre la sala 3D', p.ruta.endsWith('/sala3d.html'), JSON.stringify(p));
+  // Con la lista vacía: «Configurar ↗» y «Explorar ejemplo».
+  const listaGuardada = await textoSistemas();
+  await c.evaluarSeguro(`localStorage.removeItem(${JSON.stringify(CLAVE_SISTEMAS)}); true`);
+  await portadaNueva('es');
+  await c.evaluarSeguro(`window.ir('sistemas'); true`);
+  await esperar(500);
+  chequear('sin sistemas, Mis sistemas muestra su cuadro vacío', (await c.evaluarSeguro(`!document.getElementById('sis-vacio').classList.contains('hidden')`)) === true);
+  p = await aSala3d('#sis-vacio [data-nav-ir="config"]', 'sala 3D desde «Configurar ↗»');
+  chequear('«Configurar ↗» de Mis sistemas vacío abre la sala 3D', p.ruta.endsWith('/sala3d.html'), JSON.stringify(p));
+  await restaurar(serializarConfigurador(estadoPorDefecto()));
+  await portadaNueva('es');
+  await c.evaluarSeguro(`window.ir('sistemas'); true`);
+  await esperar(500);
+  p = await aSala3d('#btn-sis-ejemplo', 'sala 3D desde «Explorar ejemplo»');
+  try {
+    await c.esperarHasta(conEjemplo, { etiqueta: 'el ejemplo desde Mis sistemas', ms: 12000 });
+  } catch {}
+  chequear('«Explorar ejemplo» abre la sala 3D con el sistema del mes', p.ruta.endsWith('/sala3d.html') && p.consulta === '' && (await c.evaluarSeguro(conEjemplo)) === true, JSON.stringify(p));
+  if (listaGuardada !== null) await c.evaluarSeguro(`localStorage.setItem(${JSON.stringify(CLAVE_SISTEMAS)}, ${JSON.stringify(listaGuardada)}); true`);
+
+  // 5. «Vista simple» del pie de la sala 3D: el mismo sistema, en Resultado, con lo movido.
+  const eCompleto0 = { ...estadoPorDefecto(), spk: delMes.parlanteId, amp: delMes.amplificadorId };
+  const dCompleto = disposicionDe(eCompleto0);
+  const corrido = (q) => ({ x: q.x, y: Math.round((q.y + 0.2) * 1000) / 1000 });
+  const eCompleto = { ...eCompleto0, posiciones: { parlanteIzq: corrido(dCompleto.parlanteIzq), parlanteDer: corrido(dCompleto.parlanteDer) } };
+  await restaurar(serializarConfigurador(eCompleto));
+  chequear('el pie de la sala 3D lleva a la vista simple (`./#vista-simple`)', (await c.evaluarSeguro(`document.getElementById('vista-simple').getAttribute('href')`)) === './#vista-simple');
+  await c.clic('#vista-simple');
+  await c.esperarHasta(`!location.pathname.endsWith('sala3d.html') && document.readyState === 'complete' && !!document.getElementById('s-results')?.classList.contains('active')`, { etiqueta: 'Resultado de la vista simple desde la sala 3D' });
+  await esperar(600);
+  const desde3d = await c.evaluarSeguro(`(() => {
+    const mod = document.querySelector('[data-pestana="modificado"]');
+    return {
+      hash: location.hash,
+      cadena: document.querySelector('#res-sum dd[data-clave="cadena"]')?.textContent ?? '',
+      espacio: document.querySelector('#res-sum dd[data-clave="espacio"]')?.textContent ?? '',
+      modificado: !!mod && !mod.classList.contains('hidden') && mod.getAttribute('aria-pressed') === 'true',
+    };
+  })()`);
+  chequear('«Vista simple» lleva el mismo sistema a Resultado', desde3d.cadena.includes(resolverEquipo('spk', eCompleto.spk).nombre) && desde3d.cadena.includes(resolverEquipo('amp', eCompleto.amp).nombre) && desde3d.espacio.startsWith(num(eCompleto.W, 1, 'es')), JSON.stringify(desde3d));
+  chequear('con los parlantes donde se dejaron (pestaña «Modificado») y sin la marca en la dirección', desde3d.modificado && desde3d.hash === '', JSON.stringify({ modificado: desde3d.modificado, hash: desde3d.hash }));
+  await c.captura('42-vista-simple-desde-la-sala-1440-es');
+  await c.clic('#s-results .head-nav-btn[data-nav-ir="config"]');
+  await esperar(500);
+  p = await pantalla();
+  chequear('desde ese Resultado, «Configurar» del menú sigue en la vista simple', enIndex(p) && p.activa === 's-config', JSON.stringify(p));
+  // Sin amplificador: los formularios, con lo que haya.
+  await c.navegar(`${BASE}/sala3d.html`);
+  await esperarPagina();
+  await restaurar(serializarConfigurador({ ...estadoPorDefecto(), spk: delMes.parlanteId }));
+  await c.clic('#vista-simple');
+  await c.esperarHasta(`!location.pathname.endsWith('sala3d.html') && document.readyState === 'complete' && !!document.getElementById('s-config')?.classList.contains('active')`, { etiqueta: 'formularios desde la sala 3D' });
+  await esperar(400);
+  // El nombre del equipo elegido va en la tarjeta de su lugar (`#slot-nombre-*`); `#info-*` lleva su ficha.
+  const parcial = await c.evaluarSeguro(`({ spk: document.getElementById('slot-nombre-spk').textContent, amp: document.getElementById('info-amp').textContent.trim(), hash: location.hash })`);
+  chequear('sin amplificador, «Vista simple» abre los formularios con los parlantes puestos', parcial.spk.includes(resolverEquipo('spk', delMes.parlanteId).nombre) && parcial.amp === '' && parcial.hash === '', JSON.stringify(parcial));
+
+  // 6. Sin WebGL: la portada lleva a la vista simple y la sala 3D ofrece la vista simple.
+  const { identifier: sinWebglId } = await c.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => { const orig = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (tipo, ...resto) { return /webgl/i.test(String(tipo)) ? null : orig.call(this, tipo, ...resto); }; })();`,
+  });
+  await portadaNueva('es');
+  await c.clic('#btn-entrar');
+  await esperar(600);
+  p = await pantalla();
+  chequear('sin WebGL, «Configurar mi sistema» abre los formularios', enIndex(p) && p.activa === 's-config', JSON.stringify(p));
+  await c.evaluarSeguro(`window.ir('splash'); true`);
+  await esperar(400);
+  await c.clic('#btn-probar-ejemplo');
+  await esperar(600);
+  const sinWebglEjemplo = await c.evaluarSeguro(`({ ruta: location.pathname, config: document.getElementById('s-config').classList.contains('active'), spk: document.getElementById('slot-nombre-spk').textContent, amp: document.getElementById('slot-nombre-amp').textContent })`);
+  chequear('sin WebGL, «Probar un ejemplo» carga el ejemplo en los formularios', !sinWebglEjemplo.ruta.endsWith('sala3d.html') && sinWebglEjemplo.config && sinWebglEjemplo.spk.includes(resolverEquipo('spk', delMes.parlanteId).nombre) && sinWebglEjemplo.amp.includes(resolverEquipo('amp', delMes.amplificadorId).nombre), JSON.stringify(sinWebglEjemplo));
+  await c.navegar(`${BASE}/sala3d.html`);
+  await c.esperarHasta(`document.readyState === 'complete' && !document.getElementById('sin-webgl').hidden`, { etiqueta: 'aviso sin WebGL' });
+  chequear('sin WebGL, la sala 3D ofrece la vista simple (`./#vista-simple`)', (await c.evaluarSeguro(`document.querySelector('#sin-webgl a').getAttribute('href')`)) === './#vista-simple');
+  await c.captura('43-sin-webgl-1440-es');
+  await c.clic('#sin-webgl a');
+  await c.esperarHasta(`!location.pathname.endsWith('sala3d.html') && document.readyState === 'complete'`, { etiqueta: 'vista simple desde el aviso' });
+  await esperar(400);
+  p = await pantalla();
+  chequear('y ese enlace abre la vista simple, sin la marca', enIndex(p) && (p.activa === 's-config' || p.activa === 's-results') && p.hash === '', JSON.stringify(p));
+  await c.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: sinWebglId });
+
+  // 7. La portada en inglés y en el teléfono: el enlace nuevo cabe.
+  for (const [ancho, alto, movil] of [[1440, 900, false], [390, 844, true], [360, 740, true]]) {
+    for (const idioma of ['es', 'en']) {
+      if (ancho === 1440 && idioma === 'es') continue; // ya revisada en el punto 1
+      await c.viewport(ancho, alto, movil);
+      await portadaNueva(idioma);
+      const caja = await c.evaluarSeguro(`(() => {
+        const b = document.getElementById('btn-vista-simple').getBoundingClientRect();
+        return { texto: document.getElementById('btn-vista-simple').textContent.trim(), izq: b.left, der: b.right, alto: b.height, ancho: innerWidth, desborde: document.documentElement.scrollWidth - innerWidth };
+      })()`);
+      const t = idioma === 'es' ? es : en;
+      chequear(`portada ${ancho} px ${idioma.toUpperCase()}: «${t.splash.pcVistaSimple}» en su idioma, dentro de la pantalla y sin desplazamiento lateral`, caja.texto === t.splash.pcVistaSimple && caja.izq >= 0 && caja.der <= caja.ancho && caja.desborde <= 0, JSON.stringify(caja));
+      await c.captura(`44-portada-${ancho}-${idioma}`);
+    }
+  }
+  await c.viewport(1440, 900, false);
+  await c.evaluarSeguro(`localStorage.setItem('cadena.idioma', 'es'); true`);
+
+  // De vuelta al configurador, para lo que sigue.
+  await c.navegar(`${BASE}/sala3d.html`);
+  await esperarPagina();
+
   // ================= 9. Inglés en el lugar =================
   console.log('\n--- 9. inglés ---');
   await restaurar(base);
@@ -1360,6 +1727,14 @@ try {
         }
       }
       await revisarIdioma(idioma);
+      // El cuadro de Guardar (Mis sistemas) cabe en la pantalla y habla el idioma de la página.
+      await c.clic('#btn-guardar-sistema');
+      await esperar(300);
+      const dqt = await cuadro();
+      chequear(`${ancho} px ${idioma.toUpperCase()}: el cuadro de Guardar cabe en la pantalla, en su idioma`, dqt.abierto && dqt.titulo === (idioma === 'es' ? es : en).sistemas.guardarTitulo && dqt.caja[0] >= 0 && dqt.caja[1] >= 0 && dqt.caja[2] <= dqt.ventana[0] && dqt.caja[3] <= dqt.ventana[1], JSON.stringify({ titulo: dqt.titulo, caja: dqt.caja, ventana: dqt.ventana }));
+      if (ancho === 360) await c.captura(`24-${ancho}-${idioma}-guardar`);
+      await c.clic('#dlg-sistema [data-popup-accion="cerrar"]');
+      await esperar(250);
     }
   }
   await c.viewport(1440, 900, false);

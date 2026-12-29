@@ -86,6 +86,10 @@ a {
   display: block;
   touch-action: none;
 }
+/* La vista se alcanza con Tab: el anillo va por dentro (#vista recorta). */
+#sala3d-canvas:focus-visible {
+  outline-offset: -4px;
+}
 .etiqueta {
   position: absolute;
   left: 0;
@@ -110,9 +114,16 @@ a {
   pointer-events: none;
   background: linear-gradient(#0b0c0cd9, #0b0c0c00);
 }
+/* 44 px para el dedo sin mover nada: el relleno de arriba y abajo se
+ * descuenta con margen negativo. Arriba deja 4 px: el anillo del foco cabe
+ * bajo el borde de la ventana. */
 .marca-nombre {
   pointer-events: auto;
-  display: inline-block;
+  display: block;
+  width: fit-content;
+  padding: 8px 0 16px;
+  margin: -8px 0 -16px;
+  line-height: 21px;
   font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -121,9 +132,10 @@ a {
 .marca-nombre span {
   color: var(--tan);
 }
-.marca p {
+.marca h1 {
   margin: 0;
   font-size: 13px;
+  font-weight: 400;
   color: var(--dim);
 }
 #tb {
@@ -211,7 +223,50 @@ a {
   max-width: 34ch;
 }
 #sin-webgl a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: var(--tan);
+}
+/* El aviso de fluidez (ADR-023): sobre la sala, al centro, entre la barra y
+   la frase (no las tapa ni a 360 px). Propone la vista simple; «Seguir en 3D»
+   es la otra opción. */
+#aviso-fluidez {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 380px;
+  margin: 0 auto;
+  padding: 14px 16px;
+  display: grid;
+  gap: 12px;
+  background: #0b0c0cf2;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+#aviso-fluidez p {
+  margin: 0;
+}
+.aviso-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.aviso-acciones a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--tan);
+  border-radius: 10px;
+  background: var(--tan);
+  color: #120d06;
+  font-weight: 600;
+  text-decoration: none;
 }
 
 /* ---- el panel ---- */
@@ -227,12 +282,15 @@ a {
   grid-template-rows: auto minmax(0, 1fr) auto;
   height: min(46vh, 370px);
 }
+/* scroll-padding: al llegar con Tab, el chip queda con lugar para su anillo
+ * de foco (el navegador sólo trae a la vista el borde del botón). */
 #chips {
   position: relative;
   display: flex;
   gap: 8px;
   overflow-x: auto;
   padding: 12px 16px 10px;
+  scroll-padding-inline: 16px;
   scrollbar-width: none;
 }
 .chip {
@@ -257,7 +315,8 @@ a {
 #cuerpo {
   position: relative;
   overflow-y: auto;
-  padding: 2px 16px 18px;
+  padding: 6px 16px 18px;
+  scroll-padding-block: 8px;
 }
 #q {
   width: 100%;
@@ -565,7 +624,10 @@ input[type='range'] {
 /* Las cifras (Medidas y Los números). */
 .cifras {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* La etiqueta con un ancho mínimo: con `minmax(0, 1fr) auto`, la cifra más larga
+   * («izq. 1,82 m · der. 1,82 m») se llevaba la columna y cada etiqueta quedaba de
+   * una palabra por línea. Ahora, si no cabe, la que se parte es la cifra. */
+  grid-template-columns: minmax(9em, 1fr) auto;
   margin: 10px 0;
   font-variant-numeric: tabular-nums;
 }
@@ -695,12 +757,13 @@ input[type='range'] {
 .fuente a {
   color: var(--tan);
 }
+/* 4 px arriba y abajo: el anillo del foco no pasa el borde de la ventana. */
 #pie {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  padding: 0 16px;
+  padding: 4px 16px;
   border-top: 1px solid var(--line);
   font-size: 14px;
 }
@@ -719,19 +782,85 @@ input[type='range'] {
 #pie button:hover {
   color: var(--ink);
 }
+#pie .pie-grupo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+/* Guardar en Mis sistemas: la única acción del pie (ADR-019). Con dos ids:
+ * `#pie button` ya pone el gris. */
+#pie #btn-guardar-sistema {
+  color: var(--tan);
+}
+#pie #btn-guardar-sistema:hover {
+  color: var(--ink);
+}
 
-/* «Mover en 3D» desde la vista simple: sólo arrastrar y volver. */
-.modo-mover #tb,
-.modo-mover #chips,
-.modo-mover #pie,
-.modo-mover #btn-medidas {
+/* El cuadro de Mis sistemas: el HTML sale de vista/sistemas.ts (las mismas
+ * clases que el de la vista simple). Sin relleno propio: un clic fuera de
+ * .dlg-caja es el fondo y cierra. */
+#dlg-sistema {
+  padding: 0;
+  width: min(420px, calc(100% - 32px));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--up);
+  color: var(--ink);
+}
+#dlg-sistema::backdrop {
+  background: #000000b8;
+}
+.dlg-caja {
+  padding: 20px;
+}
+#dlg-sistema h2 {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 600;
+}
+#dlg-sistema p {
+  margin: 0 0 12px;
+}
+#dlg-sistema .hidden {
   display: none;
 }
-.modo-mover #panel {
-  grid-template-rows: minmax(0, 1fr);
+.popup-form {
+  display: grid;
+  gap: 8px;
 }
-.modo-mover #cuerpo {
-  padding-top: 14px;
+.popup-form label {
+  font-size: 14px;
+  color: var(--dim);
+}
+.popup-form input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.popup-nota {
+  font-size: 13px;
+  color: var(--dim);
+}
+.popup-error {
+  font-size: 14px;
+  color: var(--bad);
+}
+.popup-acciones {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.popup-acciones .pc-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--tan);
+  border-color: var(--tan);
+  color: #120d06;
+  font-weight: 600;
 }
 
 @media (max-width: 400px) {

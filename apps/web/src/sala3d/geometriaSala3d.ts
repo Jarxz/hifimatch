@@ -213,9 +213,9 @@ export const MARGEN_MESA_M = 0.6;
  * DAC se dibujan a ±`ANCLA_RACK_SEPARACION_M` de ese centro, así que con el
  * margen normal de pared (`MARGEN_MURO_MIN_M`) un sub-ítem asomaría fuera de
  * la sala (confirmado arrastrando el rack a una esquina). Exportado porque lo
- * usan los dos extremos del arrastre: `entrada.ts` (al arrastrar) y
- * `retorno.ts` (al validar lo que vuelve a `main.ts`) — un solo valor, nunca
- * dos copias que puedan separarse.
+ * usan la sala 3D (`estadoConfigurador.ts`, al mover) y `retorno.ts` (al
+ * validar lo que llega a `main.ts`) — un solo valor, nunca dos copias que
+ * puedan separarse.
  */
 export const MARGEN_RACK_M = MARGEN_MURO_MIN_M + ANCLA_RACK_SEPARACION_M;
 
@@ -264,6 +264,27 @@ function subwooferVisual(sala: Sala, p: Punto, presente: boolean, visible: boole
 export function giroParlantesRad(izq: Punto, der: Punto, asiento: Punto, giro: GiroParlantes, grados: number): { izqRad: number; derRad: number } {
   if (giro === 'fijo') return { izqRad: gradosARadianes(grados), derRad: -gradosARadianes(grados) };
   return { izqRad: Math.atan2(asiento.x - izq.x, asiento.y - izq.y), derRad: Math.atan2(asiento.x - der.x, asiento.y - der.y) };
+}
+
+/** Dónde va la etiqueta del ángulo de escucha: a esta fracción del camino
+ * del asiento al centro de los parlantes, en el piso. La maqueta la ponía a
+ * medio camino y a la altura de escucha: en la vista de tres cuartos caía
+ * sobre el atril del parlante izquierdo (hasta un 62 % de él tapado en un
+ * teléfono de 360 px). En el piso, a 0,65, no tapaba más del 2 % de ningún
+ * objeto en las 24 salas y anchos medidos (prueba de aceptación, punto 1). */
+export const FRACCION_ETIQUETA_ANGULO = 0.65;
+/** Sobre la alfombra (0,006 m) y el mapa de graves (0,016 m). */
+export const ALTURA_ETIQUETA_ANGULO_M = 0.02;
+
+/** El punto de la etiqueta del ángulo (ver `FRACCION_ETIQUETA_ANGULO`):
+ * siempre dentro del triángulo de escucha en planta. */
+export function puntoEtiquetaAngulo(izq: Punto, der: Punto, asiento: Punto): Punto3 {
+  const t = FRACCION_ETIQUETA_ANGULO;
+  return {
+    x: asiento.x + t * ((izq.x + der.x) / 2 - asiento.x),
+    y: asiento.y + t * ((izq.y + der.y) / 2 - asiento.y),
+    z: ALTURA_ETIQUETA_ANGULO_M,
+  };
 }
 
 /** El ángulo hacia adentro (grados, promedio de los dos) con que los
@@ -535,8 +556,8 @@ export function construirDisposicionVisual(
     techo: MaterialTecho;
     apoyoParlantes: ApoyoParlantes;
     asiento: AsientoTipo;
-    /** Sólo la sala 3D los tiene; sin ellos (`moverDesdeSimple.ts`), con
-     * alfombra y mirando al asiento, como en la etapa 1. */
+    /** Sólo la sala 3D los tiene; sin ellos, con alfombra y mirando al
+     * asiento, como en la etapa 1. */
     alfombra?: boolean;
     giroParlantes?: GiroParlantes;
     giroParlantesGrados?: number;

@@ -17,6 +17,8 @@ import {
   eliminarSistema,
 } from './sistemasGuardados.ts';
 import type { AlmacenLike, EstadoGuardable, PosicionGuardada } from './sistemasGuardados.ts';
+import { OPCIONES, LIMITES, MUROS } from '../sala3d/estadoConfigurador.ts';
+import { TIPOS_ELEMENTO, CUBIERTAS, MAX_ELEMENTOS } from '../sala3d/elementosMuro.ts';
 
 class Almacen implements AlmacenLike {
   datos = new Map<string, string>();
@@ -287,5 +289,112 @@ test('escribirSistemas: graba la versión actual del esquema (no la v1 de antes 
   escribirSistemas(alm, []);
   const crudo = JSON.parse(alm.getItem(CLAVE_ALMACEN)!) as { version: unknown };
   assert.equal(crudo.version, VERSION_ALMACEN);
+  // Sigue en 2 a propósito: lo de la sala 3D completa entra como campos
+  // opcionales (ADR-019). Con otra versión, una pestaña abierta con el sitio
+  // anterior vería la lista vacía y, al guardar ahí, la reemplazaría entera.
   assert.equal(VERSION_ALMACEN, 2);
+});
+
+// ---- La sala 3D completa en Mis sistemas (etapa 4, ADR-019) ----
+
+const E1 = { id: 'e1', muro: 'frontal', tipo: 'televisor', posM: 1.8, alturaM: 1.2 } as const;
+const E2 = { id: 'e2', muro: 'izquierdo', tipo: 'librero', posM: 2.5, alturaM: 1 } as const;
+/** Todo lo que sólo conoce la sala 3D, con valores distintos de los de una sala nueva. */
+const EXTRAS_3D = {
+  formaParlante: 'columna',
+  alfombra: false,
+  giroParlantes: 'fijo',
+  giroParlantesGrados: 20,
+  subwoofers: 'dos',
+  tamanoSubwoofer: 'grande',
+  ubicacionSubwoofers: 'opuestos',
+  elementos: [E1, E2],
+  posicionSub1: { x: 0.4, y: 0.4 },
+  posicionSub2: { x: 3.2, y: 4.6 },
+} as const;
+const CLAVES_3D = Object.keys(EXTRAS_3D);
+
+test('validarConfiguracion: lo que sólo conoce la sala 3D se acepta y se conserva tal cual', () => {
+  const c = validarConfiguracion({ ...ESTADO, ...EXTRAS_3D });
+  assert.ok(c, 'una configuración con los campos de la sala 3D debe valer');
+  for (const k of CLAVES_3D) assert.deepEqual((c as unknown as Record<string, unknown>)[k], (EXTRAS_3D as Record<string, unknown>)[k], k);
+});
+
+test('validarConfiguracion: sin los campos de la sala 3D (guardado antes o desde la vista simple) sigue valiendo y no los inventa', () => {
+  const c = validarConfiguracion({ ...ESTADO });
+  assert.ok(c);
+  for (const k of CLAVES_3D) assert.equal(k in c!, false, `${k} no debe aparecer si no se guardó`);
+});
+
+test('validarConfiguracion: un campo de la sala 3D presente pero inválido rechaza todo el sistema, sin repararlo', () => {
+  const malos: Record<string, unknown>[] = [
+    { formaParlante: 'torre' },
+    { alfombra: 'si' },
+    { giroParlantes: 'izquierda' },
+    { giroParlantesGrados: 46 },
+    { giroParlantesGrados: -1 },
+    { giroParlantesGrados: '10' },
+    { subwoofers: 'tres' },
+    { tamanoSubwoofer: 'enorme' },
+    { ubicacionSubwoofers: 'esquinas' },
+    { elementos: 'ninguno' },
+    { elementos: [null] },
+    { elementos: [{ ...E1, id: 'x1' }] },
+    { elementos: [{ ...E1, muro: 'techo' }] },
+    { elementos: [{ ...E1, tipo: 'chimenea' }] },
+    { elementos: [{ ...E1, posM: Number.NaN }] },
+    { elementos: [{ ...E1, alturaM: '1' }] },
+    { elementos: [E1, { ...E2, id: 'e1' }] }, // id repetido
+    { elementos: Array.from({ length: MAX_ELEMENTOS + 1 }, (_, i) => ({ ...E1, id: `e${i + 1}` })) },
+    // Con elementos sueltos, lo que cubre el muro entero es una de las cuatro coberturas.
+    { elementos: [], elementoMuroFrontal: 'librero' },
+    { posicionSub1: { x: 1 } },
+    { posicionSub2: 'centro' },
+  ];
+  for (const parche of malos) assert.equal(validarConfiguracion({ ...ESTADO, ...EXTRAS_3D, ...parche }), null, JSON.stringify(parche).slice(0, 120));
+});
+
+test('validarConfiguracion: acepta todas las opciones que ofrece la sala 3D (las dos listas no se separan)', () => {
+  const casos: Record<string, unknown>[] = [
+    ...OPCIONES.formaParlante.map((formaParlante) => ({ formaParlante })),
+    ...OPCIONES.giroParlantes.map((giroParlantes) => ({ giroParlantes })),
+    ...OPCIONES.subwoofers.map((subwoofers) => ({ subwoofers })),
+    ...OPCIONES.tamanoSubwoofer.map((tamanoSubwoofer) => ({ tamanoSubwoofer })),
+    ...OPCIONES.ubicacionSubwoofers.map((ubicacionSubwoofers) => ({ ubicacionSubwoofers })),
+    { giroParlantesGrados: LIMITES.giroParlantesGrados.min },
+    { giroParlantesGrados: LIMITES.giroParlantesGrados.max },
+    { alfombra: true },
+    ...TIPOS_ELEMENTO.map((tipo) => ({ elementos: [{ ...E1, tipo }] })),
+    ...MUROS.map((muro) => ({ elementos: [{ ...E1, muro }] })),
+    { elementos: Array.from({ length: MAX_ELEMENTOS }, (_, i) => ({ ...E1, id: `e${i + 1}` })) },
+    ...CUBIERTAS.map((elementoMuroFrontal) => ({ elementos: [], elementoMuroFrontal })),
+  ];
+  for (const parche of casos) assert.ok(validarConfiguracion({ ...ESTADO, ...EXTRAS_3D, ...parche }), JSON.stringify(parche).slice(0, 120));
+});
+
+test('guardar y volver a leer: lo de la sala 3D viaja ida y vuelta', () => {
+  const alm = new Almacen();
+  const config = validarConfiguracion({ ...ESTADO, ...EXTRAS_3D });
+  assert.ok(config);
+  const r = guardarSistema(alm, [], 'Con subwoofers', config!, 7, 'id-3d');
+  assert.ok(r.ok);
+  const [leido] = leerSistemas(alm);
+  assert.deepEqual(leido!.config, config);
+  for (const k of CLAVES_3D) assert.deepEqual((leido!.config as unknown as Record<string, unknown>)[k], (EXTRAS_3D as Record<string, unknown>)[k], k);
+});
+
+test('guardar desde la vista simple no le quita a los otros sistemas lo de la sala 3D', () => {
+  const alm = new Almacen();
+  const con3d = validarConfiguracion({ ...ESTADO, ...EXTRAS_3D })!;
+  const a = guardarSistema(alm, [], 'Desde la sala 3D', con3d, 1, 'a');
+  assert.ok(a.ok);
+  // La vista simple guarda otro sistema con la lista que leyó.
+  const b = guardarSistema(alm, leerSistemas(alm), 'Desde la vista simple', configValida(), 2, 'b');
+  assert.ok(b.ok);
+  const porId = new Map(leerSistemas(alm).map((s) => [s.id, s.config]));
+  assert.deepEqual(porId.get('a'), con3d);
+  for (const k of CLAVES_3D) {
+    assert.deepEqual((porId.get('a') as unknown as Record<string, unknown>)[k], (EXTRAS_3D as Record<string, unknown>)[k], k);
+    assert.equal(k in porId.get('b')!, false, k);
+  }
 });

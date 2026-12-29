@@ -14,6 +14,9 @@ import {
   resolverEquipo,
   modeloSeccionSub,
   visualDelConfigurador,
+  textoAnuncioFrase,
+  textoEstadoResultados,
+  modeloTituloSeccion,
 } from './panelConfigurador.ts';
 import { huellasDe, seMontan } from './huellas.ts';
 import type { CruceEjes } from './geometriaSala3d.ts';
@@ -147,7 +150,9 @@ test('un equipo hallado en internet avisa que nadie lo revisó y muestra su fuen
 test('la sección de un equipo trae el buscador; el texto de ayuda cambia si ya hay uno elegido', () => {
   const vacio = modeloSeccionEquipo('amp', null, 'es');
   assert.match(vacio, /<input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="Buscar amplificador por marca o modelo" placeholder="Escribe marca o modelo">/);
-  assert.match(vacio, /<div id="res" aria-live="polite"><\/div>/);
+  // La lista no se anuncia entera en cada tecla: el aviso corto va aparte (`#res-estado`, sala3d.html).
+  assert.match(vacio, /<div id="res"><\/div>/);
+  assert.doesNotMatch(vacio, /aria-live/);
   assert.doesNotMatch(vacio, /class="cur"/);
   const lleno = modeloSeccionEquipo('amp', amp, 'en');
   assert.match(lleno, /class="cur"/);
@@ -160,8 +165,9 @@ test('la sección de un equipo trae el buscador; el texto de ayuda cambia si ya 
 test('Mi sala: deslizadores con sus límites y valor, y grupos de botones con el elegido marcado', () => {
   const e = conCambios(estadoPorDefecto(), { W: 3.6, H: 2.45, abiertaHacia: 'cerrada' });
   const html = modeloSeccionSala(e, false, 'es', EN_EL_ASIENTO);
-  assert.match(html, /<label class="row" for="r-W"><span>Frente<\/span><input type="range" id="r-W" data-campo="W" min="2.5" max="7" step="0.1" value="3.6"><output id="o-W" for="r-W">3,6 m<\/output><\/label>/);
-  assert.match(html, /id="r-H" data-campo="H" min="2.2" max="3.5" step="0.05" value="2.45"><output id="o-H" for="r-H">2,45 m<\/output>/);
+  // El deslizador se nombra sólo con su rótulo y dice su valor con la unidad (lectores de pantalla).
+  assert.match(html, /<label class="row" for="r-W"><span id="l-W">Frente<\/span><input type="range" id="r-W" data-campo="W" min="2.5" max="7" step="0.1" value="3.6" aria-labelledby="l-W" aria-valuetext="3,6 m"><output id="o-W" for="r-W">3,6 m<\/output><\/label>/);
+  assert.match(html, /id="r-H" data-campo="H" min="2.2" max="3.5" step="0.05" value="2.45" aria-labelledby="l-H" aria-valuetext="2,45 m"><output id="o-H" for="r-H">2,45 m<\/output>/);
   assert.match(html, /data-campo="abiertaHacia" data-valor="cerrada" aria-pressed="true"/);
   assert.match(html, /data-campo="abiertaHacia" data-valor="izquierda" aria-pressed="false" aria-label="Abierta hacia la izquierda">Izq\.</);
   // Cerrada: sin deslizador de zona abierta.
@@ -225,7 +231,7 @@ test('Mi sala ya no elige el piso: los materiales de muros, piso y cielo viven e
 test('Mi sala abierta: aparece la zona abierta con su aviso de que sólo se dibuja', () => {
   const e = conCambios(estadoPorDefecto(), { abiertaHacia: 'atras', tamanoAperturaM: 2.5 });
   const html = modeloSeccionSala(e, false, 'en', EN_EL_ASIENTO);
-  assert.match(html, /<label class="row" for="r-tamanoAperturaM"><span>Open area<\/span><input type="range" id="r-tamanoAperturaM" data-campo="tamanoAperturaM" min="1" max="6" step="0.1" value="2.5"><output id="o-tamanoAperturaM" for="r-tamanoAperturaM">2.5 m<\/output>/);
+  assert.match(html, /<label class="row" for="r-tamanoAperturaM"><span id="l-tamanoAperturaM">Open area<\/span><input type="range" id="r-tamanoAperturaM" data-campo="tamanoAperturaM" min="1" max="6" step="0.1" value="2.5" aria-labelledby="l-tamanoAperturaM" aria-valuetext="2.5 m"><output id="o-tamanoAperturaM" for="r-tamanoAperturaM">2.5 m<\/output>/);
   assert.ok(html.includes(en.sala3d.zonaAbiertaNota));
 });
 
@@ -242,7 +248,7 @@ test('el giro de los parlantes: al asiento por defecto; con ángulo fijo, un des
 
   const fijo = conCambios(estadoPorDefecto(), { giroParlantes: 'fijo', giroParlantesGrados: 12 });
   const html = modeloSeccionSala(fijo, false, 'es', { tipo: 'delante', distanciaM: 0.4 });
-  assert.match(html, /<label class="row" for="r-giroParlantesGrados"><span>Giro<\/span><input type="range" id="r-giroParlantesGrados" data-campo="giroParlantesGrados" min="0" max="45" step="1" value="12"><output id="o-giroParlantesGrados" for="r-giroParlantesGrados">12°<\/output><\/label>/);
+  assert.match(html, /<label class="row" for="r-giroParlantesGrados"><span id="l-giroParlantesGrados">Giro<\/span><input type="range" id="r-giroParlantesGrados" data-campo="giroParlantesGrados" min="0" max="45" step="1" value="12" aria-labelledby="l-giroParlantesGrados" aria-valuetext="12°"><output id="o-giroParlantesGrados" for="r-giroParlantesGrados">12°<\/output><\/label>/);
   assert.ok(html.includes('Los ejes de los parlantes se cruzan 0,40 m delante del asiento.'));
 });
 
@@ -256,6 +262,43 @@ test('textoCruce dice dónde se cruzan los ejes, en el idioma de la página', ()
 test('textoMedida: metros para las medidas, grados para el giro', () => {
   assert.equal(textoMedida('W', 3.6, 'es'), '3,6 m');
   assert.equal(textoMedida('giroParlantesGrados', 7, 'en'), '7°');
+});
+
+test('textoAnuncioFrase: la frase que se ve, en una sola oración para lectores de pantalla', () => {
+  assert.equal(textoAnuncioFrase({ titulo: 'Buena pareja, con potencia de sobra', subtitulo: 'Revisa la sala.' }), 'Buena pareja, con potencia de sobra. Revisa la sala.');
+  // Sin punto doble, ni un punto después de una pregunta o de puntos suspensivos.
+  assert.equal(textoAnuncioFrase({ titulo: 'Falta el amplificador.', subtitulo: 'Elige uno.' }), 'Falta el amplificador. Elige uno.');
+  assert.equal(textoAnuncioFrase({ titulo: '¿Y el amplificador?', subtitulo: 'Elige uno.' }), '¿Y el amplificador? Elige uno.');
+  assert.equal(textoAnuncioFrase({ titulo: 'Cargando tu sala…', subtitulo: 'Un momento.' }), 'Cargando tu sala… Un momento.');
+  assert.equal(textoAnuncioFrase({ titulo: ' Sólo el título ', subtitulo: '' }), 'Sólo el título');
+  assert.equal(textoAnuncioFrase({ titulo: '', subtitulo: '' }), '');
+  // Con las frases del configurador: el título y después el detalle, enteros.
+  for (const idioma of ['es', 'en'] as const) {
+    const f = fraseResultado({ spk: true, amp: false }, null, idioma);
+    const a = textoAnuncioFrase(f);
+    assert.ok(a.startsWith(f.titulo.replace(/\.$/, '')) && a.endsWith(f.subtitulo), a);
+  }
+});
+
+test('textoEstadoResultados: cuántos equipos hay en la lista y lo que dice la búsqueda, en una línea', () => {
+  assert.equal(textoEstadoResultados(3, '', 'es'), '3 equipos en la lista');
+  assert.equal(textoEstadoResultados(1, '', 'es'), '1 equipo en la lista');
+  assert.equal(textoEstadoResultados(1, '', 'en'), '1 model in the list');
+  assert.equal(textoEstadoResultados(12, '', 'en'), '12 models in the list');
+  assert.equal(textoEstadoResultados(0, es.config.buscarEstadoBuscando, 'es'), es.config.buscarEstadoBuscando);
+  assert.equal(textoEstadoResultados(2, es.config.buscarEstadoBuscando, 'es'), `2 equipos en la lista. ${es.config.buscarEstadoBuscando}`);
+  assert.equal(textoEstadoResultados(0, '', 'es'), '');
+});
+
+test('modeloTituloSeccion: cada sección empieza con su título, oculto en pantalla, el mismo de su botón', () => {
+  assert.equal(modeloTituloSeccion('amp', 'es'), `<h2 class="oculto">${es.config.amplificador}</h2>`);
+  assert.equal(modeloTituloSeccion('numeros', 'en'), `<h2 class="oculto">${en.sala3d.seccionNumeros}</h2>`);
+  for (const idioma of ['es', 'en'] as const) {
+    for (const s of SECCIONES) {
+      const nombre = modeloTituloSeccion(s, idioma).replace(/^<h2 class="oculto">|<\/h2>$/g, '');
+      assert.ok(modeloChips(estadoPorDefecto(), s, idioma).includes(`data-seccion="${s}" aria-pressed="true">${nombre}`), `${idioma} ${s}`);
+    }
+  }
 });
 
 test('«Ubicar todo por mí» aparece sólo cuando algo se movió a mano', () => {

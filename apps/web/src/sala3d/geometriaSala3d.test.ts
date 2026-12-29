@@ -16,6 +16,9 @@ import {
   estadoReflexion,
   MARGEN_SUBWOOFER_M,
   colorMapaGraves,
+  puntoEtiquetaAngulo,
+  FRACCION_ETIQUETA_ANGULO,
+  ALTURA_ETIQUETA_ANGULO_M,
 } from './geometriaSala3d.ts';
 import { evaluarFiltroPeine, FILTRO_PEINE_ALPHA_REFLECTANTE_MAX } from '../../../../packages/engine/src/colocacion.ts';
 import { calcularDisposicionManual } from '../../../../packages/engine/src/sala.ts';
@@ -500,4 +503,41 @@ test('mapa de graves: naranja si hay más grave, azul si hay menos; la opacidad 
   assert.deepEqual(colorMapaGraves(-5), [40, 112, 214, 245]);
   assert.deepEqual(colorMapaGraves(2.5), [236, 84, 36, 158]);
   assert.deepEqual(colorMapaGraves(0), [40, 112, 214, 70]);
+});
+
+test('etiqueta del ángulo: en el piso, sobre la línea del asiento al centro de los parlantes, a 0,65 del asiento', () => {
+  const izq = { x: 1.0, y: 0.8 };
+  const der = { x: 2.6, y: 0.8 };
+  const asiento = { x: 1.8, y: 3.0 };
+  const p = puntoEtiquetaAngulo(izq, der, asiento);
+  assert.equal(FRACCION_ETIQUETA_ANGULO, 0.65);
+  // Sobre la alfombra (0,006 m) y el mapa de graves (0,016 m), para que no los atraviese.
+  assert.equal(p.z, ALTURA_ETIQUETA_ANGULO_M);
+  assert.ok(ALTURA_ETIQUETA_ANGULO_M > 0.016 && ALTURA_ETIQUETA_ANGULO_M <= 0.03);
+  assert.ok(Math.abs(p.x - 1.8) < 1e-9);
+  assert.ok(Math.abs(p.y - (3.0 + 0.65 * (0.8 - 3.0))) < 1e-9);
+});
+
+test('etiqueta del ángulo: siempre dentro del triángulo de escucha en planta, en salas de todos los tamaños y con el asiento movido', () => {
+  // Coordenadas baricéntricas: dentro si las tres son positivas.
+  const dentro = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }) => {
+    const d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+    const l1 = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / d;
+    const l2 = ((c.y - a.y) * (p.x - c.x) + (a.x - c.x) * (p.y - c.y)) / d;
+    return l1 > 0 && l2 > 0 && 1 - l1 - l2 > 0;
+  };
+  let casos = 0;
+  for (const anchoM of [2.5, 3.2, 4, 5.5, 7])
+    for (const largoM of [3, 3.2, 5, 7, 9]) {
+      const d = calcularDisposicion({ anchoM, largoM, altoM: 2.4 });
+      const izq = d.parlanteIzq;
+      const der = d.parlanteDer;
+      for (const corrimiento of [0, -0.6, 0.6]) {
+        const asiento = { x: d.puntoDulce.x + corrimiento, y: d.puntoDulce.y };
+        const p = puntoEtiquetaAngulo(izq, der, asiento);
+        assert.ok(dentro(p, izq, der, asiento), `sala ${anchoM} × ${largoM}, asiento corrido ${corrimiento} m`);
+        casos++;
+      }
+    }
+  assert.equal(casos, 75);
 });

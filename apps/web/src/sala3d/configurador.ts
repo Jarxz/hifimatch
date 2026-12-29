@@ -18,7 +18,9 @@ import { evaluarAnguloEscucha, evaluarFiltroPeine } from '../../../../packages/e
 import { peorSeveridad } from '../../../../packages/engine/src/tipos.ts';
 import type { AmplificadorCat, FuenteCat, ParlanteCat } from '../../../../packages/data/src/tipos-catalogo.ts';
 import { construirFuenteWeb } from '../../../../packages/buscador/src/buscador.ts';
-import { registrarEquipo } from '../datos/registroEquipos.ts';
+import { registrarEquipo, buscarEnRegistro } from '../datos/registroEquipos.ts';
+import { mandarEquiposEnViaje, recibirEquiposEnViaje } from '../datos/equiposEnViaje.ts';
+import type { AlmacenSesion } from '../datos/equiposEnViaje.ts';
 import type { EquipoCatalogo } from '../datos/buscadorLocal.ts';
 import {
   pasoLocal,
@@ -38,6 +40,7 @@ import type { EtiquetaResultado } from '../vista/resultadosBusqueda.ts';
 import { cruceEjes, anguloHaciaAsientoGrados, lineasReflexion } from './geometriaSala3d.ts';
 import type { CruceEjes, DisposicionVisualSala3d, LineaReflexion } from './geometriaSala3d.ts';
 import { iniciarSala3d, soportaWebgl } from './iniciarSala3d.ts';
+import { HASH_VISTA_SIMPLE, pideEjemplo } from './destinoConfigurar.ts';
 import type { CambioEquipos, ControladorSala3d, CotaEscena, ExtrasEscena, MuroTocado, ObjetivoArrastre, SlotEquipo } from './iniciarSala3d.ts';
 import {
   CLAVE_CONFIGURADOR,
@@ -72,18 +75,21 @@ import { TIPOS_ELEMENTO } from './elementosMuro.ts';
 import type { TipoElemento } from './elementosMuro.ts';
 import {
   modeloChips,
+  modeloTituloSeccion,
   modeloSeccionEquipo,
   modeloSeccionSala,
   modeloSeccionSub,
   etiquetasAmplificador,
   fraseResultado,
+  textoAnuncioFrase,
+  textoEstadoResultados,
   resolverEquipo,
   textoMedida,
   textoCruce,
   esSeccionEquipo,
   visualDelConfigurador,
 } from './panelConfigurador.ts';
-import type { CampoBotones, CampoDeslizador, Seccion } from './panelConfigurador.ts';
+import type { CampoBotones, CampoDeslizador, Frase, Seccion } from './panelConfigurador.ts';
 import { esMuro, modeloSeccionMuros, nombresElementos } from './panelMuros.ts';
 import { modeloSeccionMedidas } from './panelMedidas.ts';
 import { modeloSeccionSonido, reflexionesPorSuperficie, superficieInicial, fuentesDeGraves, gravesDe } from './panelSonido.ts';
@@ -92,6 +98,12 @@ import { modeloSeccionNumeros } from './panelNumeros.ts';
 import { EJES, cotasDe, leerMetros, posicionDeObjeto } from './medidas.ts';
 import { moverSinAtravesar, aMedidaSinAtravesar, mobiliarioSinChoques } from './colisiones.ts';
 import type { EjeMedida } from './medidas.ts';
+import { leerSistemas, guardarSistema } from '../datos/sistemasGuardados.ts';
+import type { AlmacenLike, CodigoGuardado } from '../datos/sistemasGuardados.ts';
+import { cuerpoGuardarHtml, cuerpoGuardadoHtml, cuerpoErrorHtml, nombreSugerido } from '../vista/sistemas.ts';
+import { configDesdeConfigurador, configuradorDesdeConfig } from './sistemasSala3d.ts';
+import { CLAVE_FLUIDEZ, FLUIDEZ_FIJA, fluidezInicial, registrarIntervalo, seguirEn3d, guardadoDeFluidez, conSombras, ofreceVistaSimple } from './fluidez.ts';
+import type { EstadoFluidez } from './fluidez.ts';
 
 /** Qué cae en la sala al elegir cada equipo. */
 const SLOTS_DE: Record<CategoriaEquipo, readonly SlotEquipo[]> = {
@@ -137,6 +149,12 @@ const ESPERA_SIGUIENTE_MS = 1500;
 const ESPERA_EJEMPLO_INICIO_MS = 300;
 const ESPERA_EJEMPLO_PASO_MS = 650;
 
+// Avisos a lectores de pantalla (sala3d-especificacion.md, «Accesibilidad»):
+// esperan a que el cambio se calme, para no leer cada paso de un deslizador,
+// de un arrastre o de una tecla en el buscador.
+const ESPERA_ANUNCIO_FRASE_MS = 800;
+const ESPERA_ANUNCIO_BUSQUEDA_MS = 300;
+
 /** Cambia un equipo (o lo quita con `null`), con el tipo de cada campo. */
 function conEquipo(base: EstadoConfigurador, k: CategoriaEquipo, id: string | null): EstadoConfigurador {
   switch (k) {
@@ -172,6 +190,46 @@ function leerGuardado(): string | null {
   }
 }
 
+/** Mis sistemas (`cadena.sistemas`): `null` si el navegador no deja usarlo. */
+function almacen(): AlmacenLike | null {
+  try {
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
+const existeEquipo = (k: CategoriaEquipo, id: string): boolean => resolverEquipo(k, id) !== null;
+
+/** La pestaña (`sessionStorage`): `null` si el navegador no deja usarla. */
+function sesion(): AlmacenSesion | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** Lo decidido sobre la fluidez en esta visita (ADR-023). */
+function leerFluidezGuardada(): string | null {
+  try {
+    return sesion()?.getItem(CLAVE_FLUIDEZ) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function guardarFluidez(valor: string | null): void {
+  try {
+    const s = sesion();
+    if (!s) return;
+    if (valor === null) s.removeItem(CLAVE_FLUIDEZ);
+    else s.setItem(CLAVE_FLUIDEZ, valor);
+  } catch {
+    // Sin la pestaña, lo decidido dura hasta recargar.
+  }
+}
+
 function porId<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
   if (!el) throw new Error(`sala3d.html: falta #${id}`);
@@ -189,6 +247,8 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   const frase = porId('frase');
   const fraseTitulo = porId('frase-titulo');
   const fraseSub = porId('frase-sub');
+  const fraseAnuncio = porId('frase-anuncio');
+  const resEstado = porId('res-estado');
   const panel = porId('panel');
   const chips = porId('chips');
   const cuerpo = porId('cuerpo');
@@ -200,14 +260,30 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   const btnCentrar = porId<HTMLButtonElement>('btn-centrar');
   const btnIdioma = porId<HTMLButtonElement>('otro-idioma');
   const sinWebgl = porId('sin-webgl');
+  const avisoFluidez = porId('aviso-fluidez');
+  const btnSeguir3d = porId<HTMLButtonElement>('btn-seguir-3d');
+  const fluidezAnuncio = porId('fluidez-anuncio');
+  const btnGuardarSistema = porId<HTMLButtonElement>('btn-guardar-sistema');
+  const dlgSistema = porId<HTMLDialogElement>('dlg-sistema');
+  const dlgTitulo = porId('dlg-sistema-titulo');
+  const dlgCuerpo = porId('dlg-sistema-cuerpo');
 
   const movimientoReducido = window.matchMedia('(prefers-reduced-motion: reduce)');
   const punteroFino = window.matchMedia('(pointer: fine)');
 
+  // Lo hallado en internet que trajo la vista simple con «Mover en 3D»
+  // (ADR-021): registrado antes de leer el estado, para que sus ids valgan.
+  for (const equipo of recibirEquiposEnViaje(sesion())) registrarEquipo(equipo);
+
+  // «Abrir» de Mis sistemas llega con `?sistema=<id>` (ADR-019): ese sistema
+  // reemplaza lo que había, con los equipos ya puestos (sin caída). Si ya no
+  // está (se eliminó), queda lo de la última vez.
+  const idSistema = new URLSearchParams(location.search).get('sistema');
+  const sistemaAbierto = idSistema === null ? null : (leerSistemas(almacen()).find((s) => s.id === idSistema) ?? null);
   // Lo guardado antes de que los objetos dejaran de atravesarse puede traer
   // un mueble montado: se corre al abrir (ADR-018).
   let e: EstadoConfigurador = mobiliarioSinChoques(
-    leerConfigurador(leerGuardado(), (k, id) => resolverEquipo(k, id) !== null),
+    sistemaAbierto ? configuradorDesdeConfig(sistemaAbierto.config, existeEquipo) : leerConfigurador(leerGuardado(), existeEquipo),
     visualDe
   );
   let libre = requiereMoverLibre(e);
@@ -239,6 +315,13 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     } catch {
       // Sin almacenamiento (modo privado): la sala sigue andando, sólo no se recuerda.
     }
+  }
+
+  if (idSistema !== null) {
+    // Lo abierto pasa a ser lo de esta sala, y la consulta se va: recargar no
+    // vuelve a abrir el guardado encima de lo que se cambie después.
+    if (sistemaAbierto) guardar();
+    history.replaceState(history.state, '', location.pathname);
   }
 
   // ---- equipos y análisis ----
@@ -343,15 +426,65 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   }
 
   let fraseActual = '';
+  let fraseVisible: Frase | null = null;
   function pintarFrase(s: SnapshotAnalisis | null): void {
     const f = fraseResultado({ spk: e.spk !== null, amp: e.amp !== null }, s?.veredicto ?? null, idioma);
+    fraseVisible = f;
+    // Siempre: lo que cambió durante un arrastre se anuncia al soltar.
+    programarAnuncioFrase();
     const clave = `${f.titulo}|${f.subtitulo}|${f.tono ?? ''}`;
-    // Sólo cuando cambia: la región se anuncia a los lectores de pantalla.
     if (clave === fraseActual) return;
     fraseActual = clave;
     fraseTitulo.textContent = f.titulo;
     fraseSub.textContent = f.subtitulo;
     frase.dataset.tono = f.tono ?? '';
+  }
+
+  // El resultado se anuncia en `#frase-anuncio`, no en la frase que se ve:
+  // ésa cambia en cada paso de un deslizador o de un arrastre. El aviso espera
+  // a que se calme, dice sólo la frase final y calla si es la ya dicha (elegir
+  // y quitar enseguida) o si sigue el arrastre.
+  let fraseAnunciada = '';
+  let temporizadorAnuncioFrase: ReturnType<typeof setTimeout> | null = null;
+  function programarAnuncioFrase(): void {
+    if (temporizadorAnuncioFrase) clearTimeout(temporizadorAnuncioFrase);
+    temporizadorAnuncioFrase = setTimeout(() => {
+      temporizadorAnuncioFrase = null;
+      if (arrastrando || !fraseVisible) return;
+      const texto = textoAnuncioFrase(fraseVisible);
+      if (texto === fraseAnunciada) return;
+      fraseAnunciada = texto;
+      fraseAnuncio.textContent = texto;
+    }, ESPERA_ANUNCIO_FRASE_MS);
+  }
+
+  // Lo que se busca, en una línea (`#res-estado`, fuera de lo que se repinta):
+  // cuántos equipos muestra la lista y qué dice la búsqueda. La lista misma
+  // no se anuncia: se leería entera en cada tecla.
+  let busquedaAnunciada = '';
+  let temporizadorAnuncioBusqueda: ReturnType<typeof setTimeout> | null = null;
+  function estadoDeLaLista(): string {
+    const res = document.getElementById('res');
+    if (!res) return '';
+    const estado = [...res.querySelectorAll('.resultado-estado')].map((p) => p.textContent ?? '').join(' ');
+    return textoEstadoResultados(res.querySelectorAll('.resultado-item').length, estado, idioma);
+  }
+  function programarAnuncioBusqueda(): void {
+    if (temporizadorAnuncioBusqueda) clearTimeout(temporizadorAnuncioBusqueda);
+    temporizadorAnuncioBusqueda = setTimeout(() => {
+      temporizadorAnuncioBusqueda = null;
+      const texto = estadoDeLaLista();
+      if (texto === busquedaAnunciada) return;
+      busquedaAnunciada = texto;
+      resEstado.textContent = texto;
+    }, ESPERA_ANUNCIO_BUSQUEDA_MS);
+  }
+  /** Fuera de una sección de equipo no queda nada que leer. */
+  function callarBusqueda(): void {
+    if (temporizadorAnuncioBusqueda) clearTimeout(temporizadorAnuncioBusqueda);
+    temporizadorAnuncioBusqueda = null;
+    busquedaAnunciada = '';
+    resEstado.textContent = '';
   }
 
   function textoAngulo(d: DisposicionSala): string {
@@ -538,39 +671,48 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
 
   // ---- panel ----
 
+  /** Repintar no le quita el foco a quien llegó con el teclado: vuelve al
+   * mismo chip (sin esto quedaba en la página, sin anillo, y Tab volvía a
+   * empezar arriba). */
   function pintarChips(): void {
+    const enfocado = document.activeElement instanceof HTMLElement && chips.contains(document.activeElement) ? document.activeElement.dataset.seccion : undefined;
     chips.innerHTML = modeloChips(e, activa, idioma);
+    if (enfocado) chips.querySelector<HTMLElement>(`[data-seccion="${enfocado}"]`)?.focus({ preventScroll: true });
   }
 
+  /** Cada sección empieza con su título (oculto en pantalla, `h2` para
+   * lectores de pantalla). */
   function pintarCuerpo(): void {
+    const titulo = modeloTituloSeccion(activa, idioma);
     if (esSeccionEquipo(activa)) {
-      cuerpo.innerHTML = modeloSeccionEquipo(activa, equipoDe(activa), idioma);
+      cuerpo.innerHTML = titulo + modeloSeccionEquipo(activa, equipoDe(activa), idioma);
       void buscar(activa, false);
       return;
     }
+    callarBusqueda();
     const d = disposicionDe(e);
     const v = visual(d);
     switch (activa) {
       case 'sub':
-        cuerpo.innerHTML = modeloSeccionSub(e, idioma);
+        cuerpo.innerHTML = titulo + modeloSeccionSub(e, idioma);
         return;
       case 'sala':
-        cuerpo.innerHTML = modeloSeccionSala(e, libre, idioma, cruceDe(v), spkDe());
+        cuerpo.innerHTML = titulo + modeloSeccionSala(e, libre, idioma, cruceDe(v), spkDe());
         return;
       case 'muros':
-        cuerpo.innerHTML = modeloSeccionMuros(e, superficie, idioma, { elementoElegido, noCabe });
+        cuerpo.innerHTML = titulo + modeloSeccionMuros(e, superficie, idioma, { elementoElegido, noCabe });
         return;
       case 'medidas':
         // El objeto elegido puede haber dejado de dibujarse (el rack con los
         // parlantes sobre el mueble, el comedor con la sala cerrada).
         if (!posicionDeObjeto(v, elegido)) elegido = 'parlanteIzq';
-        cuerpo.innerHTML = modeloSeccionMedidas(v, d, libre, elegido, cotasTodas, idioma);
+        cuerpo.innerHTML = titulo + modeloSeccionMedidas(v, d, libre, elegido, cotasTodas, idioma);
         return;
       case 'sonido':
-        cuerpo.innerHTML = modeloSeccionSonido(e, d, evaluarFiltroPeine(d, materialesDe(e)), superficie, idioma, vistaSonido, vistaSonido.graves ? gravesActual(d, v) : null);
+        cuerpo.innerHTML = titulo + modeloSeccionSonido(e, d, evaluarFiltroPeine(d, materialesDe(e)), superficie, idioma, vistaSonido, vistaSonido.graves ? gravesActual(d, v) : null);
         return;
       case 'numeros':
-        cuerpo.innerHTML = modeloSeccionNumeros({ sala: salaDe(e), d, materiales: materialesDe(e), lvl: e.lvl, a: analisisCompartido(), s: snapshot(d) }, idioma);
+        cuerpo.innerHTML = titulo + modeloSeccionNumeros({ sala: salaDe(e), d, materiales: materialesDe(e), lvl: e.lvl, a: analisisCompartido(), s: snapshot(d) }, idioma);
         return;
     }
   }
@@ -597,6 +739,7 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
 
   function elegir(k: CategoriaEquipo, id: string): void {
     if (!resolverEquipo(k, id)) return;
+    const focoEnCuerpo = cuerpo.contains(document.activeElement);
     cancelarBusquedaWeb();
     terminarEjemplo();
     controlador?.terminarAnimaciones();
@@ -608,6 +751,12 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     if (activa === k) {
       pintarChips();
       pintarCuerpo();
+      // La fila elegida (o el buscador) desaparece al repintar: el foco no se
+      // pierde. Al buscador sólo con mouse (en el teléfono abriría el teclado
+      // sobre la sala, como en `abrir`); si no, a «Quitar» de lo elegido.
+      if (focoEnCuerpo && !cuerpo.contains(document.activeElement)) {
+        (punteroFino.matches ? document.getElementById('q') : cuerpo.querySelector<HTMLElement>(`[data-quitar="${k}"]`))?.focus({ preventScroll: true });
+      }
     } else abrir(k);
     programarSiguiente(k, siguienteTras(e, k) ?? 'sala');
   }
@@ -673,6 +822,7 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     if (!res || activa !== k) return;
     const nota = k === 'amp' && e.spk === null ? `<p class="note">${t.sala3d.ampSinParlantes}</p>` : '';
     res.innerHTML = nota + html;
+    programarAnuncioBusqueda();
   }
 
   function pintarManual(k: CategoriaEquipo, textoEstado: string, marca: string, modelo: string, locales: readonly EquipoCatalogo[]): void {
@@ -741,6 +891,26 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     if (s) abrir(s, true);
   });
 
+  // Con Tab, Chrome trae a la vista sólo el borde del chip (en esta fila no
+  // respeta `scroll-padding`): el anillo del foco quedaba cortado contra el
+  // borde de la fila y de la ventana (lección 019). La fila se corre lo que
+  // falta, también si el navegador la corre después del evento.
+  const AIRE_ANILLO_PX = 8;
+  function chipConAire(chip: HTMLElement): void {
+    const b = chip.getBoundingClientRect();
+    const fila = chips.getBoundingClientRect();
+    if (b.left - AIRE_ANILLO_PX < fila.left) chips.scrollLeft -= fila.left - (b.left - AIRE_ANILLO_PX);
+    else if (b.right + AIRE_ANILLO_PX > fila.right) chips.scrollLeft += b.right + AIRE_ANILLO_PX - fila.right;
+  }
+  chips.addEventListener('focusin', (ev) => {
+    const chip = (ev.target as HTMLElement).closest<HTMLElement>('.chip');
+    if (!chip) return;
+    chipConAire(chip);
+    requestAnimationFrame(() => {
+      if (document.activeElement === chip) chipConAire(chip);
+    });
+  });
+
   cuerpo.addEventListener('input', (ev) => {
     const el = ev.target as HTMLInputElement;
     const seccion = activa;
@@ -756,8 +926,11 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     // Achicar la sala (o mover el giro) puede dejar un mueble movido encima
     // de otra cosa: se corre ya, no recién al soltar el deslizador.
     e = mobiliarioSinChoques(conMedida(e, campo, valor), visualDe);
+    const texto = textoMedida(campo, valor, idioma);
     const salida = document.getElementById(`o-${campo}`);
-    if (salida) salida.textContent = textoMedida(campo, valor, idioma);
+    if (salida) salida.textContent = texto;
+    // El lector de pantalla dice la medida como se ve, «3,6 m».
+    el.setAttribute('aria-valuetext', texto);
     programarReconstruccion();
   });
 
@@ -883,9 +1056,10 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   }
 
   // Supr o Borrar quita el elemento elegido; Esc lo suelta. No mientras se
-  // escribe en un campo, ni con Ctrl, Alt o Cmd (atajos del navegador).
+  // escribe en un campo, ni con Ctrl, Alt o Cmd (atajos del navegador), ni
+  // con el cuadro de Mis sistemas abierto (Esc lo cierra a él).
   document.addEventListener('keydown', (ev) => {
-    if (!elementoElegido || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (!elementoElegido || ev.ctrlKey || ev.metaKey || ev.altKey || dlgSistema.open) return;
     if (ev.key !== 'Delete' && ev.key !== 'Backspace' && ev.key !== 'Escape') return;
     const destino = ev.target as HTMLElement | null;
     if (destino && (destino.isContentEditable || destino.closest('input, textarea, select'))) return;
@@ -1074,8 +1248,11 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   function pintarBotones(): void {
     btnLibre.setAttribute('aria-pressed', String(libre));
     btnMedidas.setAttribute('aria-pressed', String(cotasVisibles));
-    // El botón de modo dice a qué vista lleva (ficha `sala3d`).
-    btnModo.textContent = controlador?.modo() === 'planta' ? t.sala3d.botonVer3d : t.sala3d.botonPlanta;
+    // El botón de modo dice a qué vista lleva (ficha `sala3d`); el nombre de
+    // la vista, qué hacen las teclas en la que se ve.
+    const planta = controlador?.modo() === 'planta';
+    btnModo.textContent = planta ? t.sala3d.botonVer3d : t.sala3d.botonPlanta;
+    canvas.setAttribute('aria-label', planta ? t.sala3d.lienzoAriaPlanta : t.sala3d.lienzoAria3d);
   }
 
   btnLibre.addEventListener('click', () => {
@@ -1098,6 +1275,76 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     refrescarLineas();
   });
   btnEjemplo.addEventListener('click', iniciarEjemplo);
+
+  // ---- Mis sistemas (ADR-019): la misma lista que la vista simple ----
+
+  function abrirCuadroSistema(titulo: string, html: string): void {
+    dlgTitulo.textContent = titulo;
+    dlgCuerpo.innerHTML = html;
+    if (!dlgSistema.open) dlgSistema.showModal();
+  }
+
+  /** «Guardar»: el nombre se propone con parlante + amplificador; sin ellos,
+   * o con un equipo hallado en internet, el cuadro dice por qué no se puede. */
+  function pedirGuardarSistema(): void {
+    const r = configDesdeConfigurador(e);
+    if (!r.ok) {
+      abrirCuadroSistema(t.sistemas.guardarTitulo, cuerpoErrorHtml(r.codigo, idioma));
+      return;
+    }
+    const spk = spkDe();
+    const amp = ampDe();
+    abrirCuadroSistema(t.sistemas.guardarTitulo, cuerpoGuardarHtml(spk && amp ? nombreSugerido(spk.nombre, amp.nombre) : '', idioma));
+    dlgCuerpo.querySelector<HTMLInputElement>('#gs-nombre')?.select();
+  }
+
+  /** Se lee la lista en el momento: otra pestaña pudo cambiarla. */
+  function confirmarGuardarSistema(nombre: string): void {
+    const mostrarError = (codigo: CodigoGuardado): void => {
+      const aviso = dlgCuerpo.querySelector<HTMLElement>('#gs-error');
+      if (!aviso) return;
+      aviso.textContent = t.sistemas.error[codigo];
+      aviso.classList.remove('hidden');
+    };
+    const cfg = configDesdeConfigurador(e);
+    if (!cfg.ok) {
+      mostrarError(cfg.codigo);
+      return;
+    }
+    const alm = almacen();
+    const r = guardarSistema(alm, leerSistemas(alm), nombre, cfg.config, Date.now());
+    if (!r.ok) {
+      mostrarError(r.codigo);
+      return;
+    }
+    abrirCuadroSistema(t.sistemas.guardadoTitulo, cuerpoGuardadoHtml(r.sistemas[0]!.nombre, idioma));
+  }
+
+  btnGuardarSistema.addEventListener('click', pedirGuardarSistema);
+  dlgSistema.addEventListener('click', (ev) => {
+    // El cuadro no tiene relleno: un clic en él, fuera de la caja, es el fondo.
+    if (ev.target === dlgSistema) {
+      dlgSistema.close();
+      return;
+    }
+    const boton = (ev.target as HTMLElement).closest<HTMLElement>('[data-popup-accion]');
+    if (boton?.dataset.popupAccion === 'cerrar') dlgSistema.close();
+    else if (boton?.dataset.popupAccion === 'ir-sistemas') location.href = './#sistemas';
+  });
+  dlgSistema.addEventListener('submit', (ev) => {
+    const form = ev.target as HTMLFormElement;
+    if (form.id !== 'form-guardar-sistema') return;
+    ev.preventDefault();
+    confirmarGuardarSistema((form.elements.namedItem('nombre') as HTMLInputElement | null)?.value ?? '');
+  });
+
+  // «Vista simple» (el pie y el aviso sin WebGL): el sistema pasa por
+  // `cadena.configurador`, que ya está guardado; lo hallado en internet, que no
+  // se guarda, viaja aparte (ADR-021).
+  for (const enlace of document.querySelectorAll<HTMLAnchorElement>(`a[href="./${HASH_VISTA_SIMPLE}"]`)) {
+    enlace.addEventListener('click', () => mandarEquiposEnViaje(sesion(), [e.spk, e.amp, e.dac, e.streamer], buscarEnRegistro));
+  }
+
   btnModo.addEventListener('click', () => {
     controlador?.alternarPlanta();
     pintarBotones();
@@ -1114,12 +1361,45 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
     document.title = t.sala3d.titulo;
     btnIdioma.lang = idioma === 'es' ? 'en' : 'es';
     fraseActual = '';
+    // Lo ya anunciado quedaba en el otro idioma.
+    fluidezAnuncio.textContent = '';
     pintarBotones();
     pintarChips();
     pintarCuerpo();
     refrescar();
   });
   btnIdioma.lang = idioma === 'es' ? 'en' : 'es';
+
+  // ---- fluidez (ADR-023) ----
+  // Si la sala dibuja lento mientras se anima, primero se apagan las sombras
+  // y, si sigue lenta, se ofrece la vista simple. Lo decidido dura la visita
+  // (la pestaña). Las pruebas en Chrome sin tarjeta gráfica dibujan a unos
+  // 100 ms por cuadro: fijan la fluidez para que lo que prueban no cambie
+  // (`scripts/cdp/cdp.mjs`).
+  const fluidezFija = (globalThis as { __cadenaFluidezFija?: unknown }).__cadenaFluidezFija === true;
+  let fluidez: EstadoFluidez = fluidezFija ? FLUIDEZ_FIJA : fluidezInicial(leerFluidezGuardada());
+
+  function cambiarFluidez(nueva: EstadoFluidez): void {
+    const antes = fluidez.paso;
+    fluidez = nueva;
+    if (nueva.paso === antes) return;
+    guardarFluidez(guardadoDeFluidez(nueva));
+    controlador?.ponerSombras(conSombras(nueva));
+    pintarAvisoFluidez(true);
+  }
+
+  /** El aviso sobre la sala. Se anuncia sólo al aparecer: al abrir nunca está. */
+  function pintarAvisoFluidez(anunciar: boolean): void {
+    const visible = ofreceVistaSimple(fluidez);
+    avisoFluidez.hidden = !visible;
+    fluidezAnuncio.textContent = visible && anunciar ? t.sala3d.fluidezAviso : '';
+  }
+
+  btnSeguir3d.addEventListener('click', () => {
+    cambiarFluidez(seguirEn3d());
+    // El botón se fue con el aviso: el foco pasa a la sala, no al principio.
+    canvas.focus({ preventScroll: true });
+  });
 
   // ---- arranque ----
 
@@ -1196,16 +1476,38 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
         if (fila) desplazarPanelA(fila);
       },
       onInteraccion: interrumpir,
+      onIntervaloCuadro(ms: number) {
+        if (fluidez.mide) cambiarFluidez(registrarIntervalo(fluidez, ms));
+      },
     });
   }
   if (!controlador) {
     sinWebgl.hidden = false;
     canvas.hidden = true;
   }
+  // Ya bajadas en esta visita: la sala abre sin ellas (antes del primer cuadro).
+  if (controlador && !conSombras(fluidez)) controlador.ponerSombras(false);
+  pintarAvisoFluidez(false);
   controlador?.ponerEtiquetaAngulo(textoAngulo(d0));
   pintarFrase(s0);
   pintarBotones();
   abrir(activa);
+  // Al abrir no se anuncia nada: la frase y la lista ya están en la página.
+  // Sí lo que cambie desde aquí (también «Probar un ejemplo», que sigue).
+  if (temporizadorAnuncioFrase) clearTimeout(temporizadorAnuncioFrase);
+  temporizadorAnuncioFrase = null;
+  fraseAnunciada = fraseVisible ? textoAnuncioFrase(fraseVisible) : '';
+  if (temporizadorAnuncioBusqueda) clearTimeout(temporizadorAnuncioBusqueda);
+  temporizadorAnuncioBusqueda = null;
+  busquedaAnunciada = estadoDeLaLista();
+
+  // «Probar un ejemplo» de la portada llega con `?ejemplo=1` (ADR-020): la
+  // sala lo arma como con el botón «Ejemplo». La consulta se va: recargar no
+  // lo vuelve a armar encima de lo que se cambie después.
+  if (pideEjemplo(location.search)) {
+    history.replaceState(history.state, '', location.pathname);
+    iniciarEjemplo();
+  }
 
   /** Tocar un muro en la sala (o algo que cuelga de él, fuera de un elemento
    * suelto): en Ver el sonido muestra sus rebotes; si no, abre Muros. */

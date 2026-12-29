@@ -33,6 +33,7 @@ import {
   desdeElementoAntiguo,
   seSolapan,
   siguienteId,
+  esIdElemento,
 } from './elementosMuro.ts';
 import { MARGEN_RACK_M, MARGEN_MESA_M, MARGEN_SUBWOOFER_M, limitesDeSala, clampEnLimites } from './geometriaSala3d.ts';
 import type { CantidadSubwoofers, TamanoSubwoofer, UbicacionSubwoofers, LimitesSala } from './geometriaSala3d.ts';
@@ -563,7 +564,7 @@ function leerMuros(crudo: Record<string, unknown>, sala: Sala): { cubiertas: Rec
     if (elementos.length >= MAX_ELEMENTOS) break;
     if (typeof x !== 'object' || x === null) continue;
     const { id, muro, tipo, posM, alturaM } = x as Record<string, unknown>;
-    if (typeof id !== 'string' || !/^e\d+$/.test(id) || vistos.has(id)) continue;
+    if (!esIdElemento(id) || vistos.has(id)) continue;
     if (typeof muro !== 'string' || !(MUROS as readonly string[]).includes(muro)) continue;
     if (typeof tipo !== 'string' || !(TIPOS_ELEMENTO as readonly string[]).includes(tipo)) continue;
     if (typeof posM !== 'number' || !Number.isFinite(posM) || typeof alturaM !== 'number' || !Number.isFinite(alturaM)) continue;
@@ -595,7 +596,19 @@ export function leerConfigurador(texto: string | null, existe: (categoria: Categ
     return d;
   }
   if (crudo.v !== VERSION) return d;
+  return estadoDesdeCrudo(crudo, existe);
+}
 
+/**
+ * Revalida campo por campo un objeto con los nombres de `EstadoConfigurador`:
+ * lo que falta o no vale vuelve a lo de una sala nueva, sin descartar el
+ * resto. Sin `elementos`, los `elementoMuro*` de antes se convierten
+ * (`leerMuros`). Lo usan la recarga (`leerConfigurador`) y Mis sistemas al
+ * abrir un sistema en 3D (`sistemasSala3d.ts`): las dos pasan por los mismos
+ * recortes.
+ */
+export function estadoDesdeCrudo(crudo: Record<string, unknown>, existe: (categoria: CategoriaEquipo, id: string) => boolean): EstadoConfigurador {
+  const d = estadoPorDefecto();
   const equipo = (k: CategoriaEquipo): string | null => {
     const id = crudo[k];
     return typeof id === 'string' && id !== '' && existe(k, id) ? id : null;

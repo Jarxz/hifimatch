@@ -40,7 +40,14 @@ import {
   eliminarSistema,
   CLAVE_ALMACEN,
 } from './datos/sistemasGuardados.ts';
-import type { AlmacenLike, ConfiguracionGuardada, SistemaGuardado } from './datos/sistemasGuardados.ts';
+import type { AlmacenLike, ConfiguracionGuardada, EstadoGuardable, SistemaGuardado } from './datos/sistemasGuardados.ts';
+import { destinoConfigurar, HASH_VISTA_SIMPLE, PAGINA_SALA3D } from './sala3d/destinoConfigurar.ts';
+import { CLAVE_CONFIGURADOR, leerConfigurador, serializarConfigurador } from './sala3d/estadoConfigurador.ts';
+import type { CategoriaEquipo, EstadoConfigurador } from './sala3d/estadoConfigurador.ts';
+import { configuradorDesdeConfig, configuradorDesdeVistaSimple, posicionesDeConfigurador } from './sala3d/sistemasSala3d.ts';
+import type { SistemaVistaSimple } from './sala3d/sistemasSala3d.ts';
+import { mandarEquiposEnViaje, recibirEquiposEnViaje } from './datos/equiposEnViaje.ts';
+import type { AlmacenSesion } from './datos/equiposEnViaje.ts';
 import { modeloTarjetaSistema, nombreSugerido, cuerpoGuardarHtml, cuerpoGuardadoHtml, cuerpoEliminarHtml, cuerpoErrorHtml } from './vista/sistemas.ts';
 import { filasResumenConfig, requeridosCompletos } from './vista/resumenConfig.ts';
 import { LIMITES_DIMENSION_M, validarDimension } from './vista/dimensiones.ts';
@@ -55,11 +62,8 @@ import { listaMensajesHtml, estadoCargandoMensajesHtml, estadoErrorMensajesHtml,
 import { construirEscala } from './vista/medidor.ts';
 import { construirPlanoSvg } from './vista/plano.ts';
 import type { MurosVista, Vista } from './vista/plano.ts';
-import { codificarEstadoSala3d } from './sala3d/estadoUrl.ts';
-import type { EstadoSala3d } from './sala3d/estadoUrl.ts';
-import { CLAVE_RETORNO_SALA3D, leerRetornoSala3d, recortarRetornoSala3d } from './sala3d/retorno.ts';
+import { recortarRetornoSala3d } from './sala3d/retorno.ts';
 import type { RetornoSala3d } from './sala3d/retorno.ts';
-import { formaDeParlante, formaDeAmplificador, formaDeFuente, FORMA_FUENTE_POR_DEFECTO } from '../../../packages/data/src/forma.ts';
 import { analizarCompartido, construirSnapshot as construirSnapshotAnalisis, NIVEL_MOTOR } from './vista/analisis.ts';
 import type { AnalisisCompartido, SnapshotAnalisis } from './vista/analisis.ts';
 import { construirCurvasModalesSvg } from './vista/curvamodal.ts';
@@ -117,6 +121,12 @@ type UltimoAnalisis = AnalisisCompartido;
  * todo el catálogo. */
 let matchDelMesCache: ReturnType<typeof elegirMatchDelMes> = null;
 
+/** La persona entró a la vista simple (o la sala 3D no puede abrir): mientras
+ * esta página esté abierta, «Configurar» del menú y de Mis sistemas la deja
+ * en los formularios en vez de llevarla a la sala 3D (ADR-020). Vive en
+ * memoria, como el análisis (ADR-006): recargar vuelve a la portada. */
+let enVistaSimple = false;
+
 let ultimoAnalisis: UltimoAnalisis | null = null;
 let analisisOriginal: SnapshotAnalisis | null = null; // se fija una vez por "Analizar", nunca se pisa
 let analisisModificado: SnapshotAnalisis | null = null; // null hasta el primer "Recalcular"; se reemplaza en cada uno siguiente
@@ -155,7 +165,7 @@ let ultimoPlano: { sala: Sala; disposicion: DisposicionSala; murosVista: MurosVi
 function repintarPlano(): void {
   if (!ultimoPlano) return;
   // `editable = false` siempre: el arrastre de parlantes y asiento ya no vive
-  // en el plano sino en la vista 3D (`irAMoverEn3d`); el plano es sólo lectura.
+  // en el plano sino en la sala 3D (`irAMoverEn3d`); el plano es sólo lectura.
   pintarPlano(
     construirPlanoSvg(
       ultimoPlano.sala,
@@ -344,6 +354,17 @@ let controlTemasGuia: ControlPestanas | null = null;
  * analizar. */
 let sistemasGuardados: SistemaGuardado[] = [];
 let configAnalizada: ReturnType<typeof configDesdeEstado> | null = null;
+
+/** El mismo instante que `configAnalizada`, sin validar contra el catálogo:
+ * «Mover en 3D» lleva también un equipo hallado en internet (ADR-021), que
+ * Mis sistemas no guarda. */
+let estadoAnalizado: Omit<SistemaVistaSimple, 'posicionParlanteIzq' | 'posicionParlanteDer' | 'posicionAsiento'> | null = null;
+
+/** El sistema guardado que «Vista simple» de Mis sistemas abrió aquí: lo que
+ * sólo conoce la sala 3D (subwoofers, elementos del muro…) sale de él si se
+ * pulsa «Mover en 3D», y no de lo último de la sala 3D (ADR-021). Llegar
+ * desde la sala 3D lo suelta. */
+let sistemaAbiertoEnVistaSimple: ConfiguracionGuardada | null = null;
 
 function actualizarPasosUi(): void {
   if (!controlPasos) return;
@@ -1126,6 +1147,23 @@ function renderizarResultado(): void {
   ultimoAnalisis = a;
 
   configAnalizada = configDesdeEstado(estado);
+  estadoAnalizado = {
+    spk: estado.spk,
+    amp: estado.amp,
+    dac: estado.dac,
+    streamer: estado.streamer,
+    W: estado.W,
+    L: estado.L,
+    H: estado.H,
+    lvl: estado.lvl,
+    genero: estado.genero,
+    muroFrontal: estado.muroFrontal,
+    muroPosterior: estado.muroPosterior,
+    muroIzquierdo: estado.muroIzquierdo,
+    muroDerecho: estado.muroDerecho,
+    piso: estado.piso,
+    techo: estado.techo,
+  };
 
   // "Analizar" nuevo siempre vuelve a partir de cero: candado cerrado y sin
   // posición manual de asiento guardada, igual que un sistema recién
@@ -1153,6 +1191,8 @@ function renderizarResultado(): void {
 }
 
 function analizar(): void {
+  // Analizar es de la vista simple: quien lo hace está en ella (ADR-020).
+  enVistaSimple = true;
   renderizarResultado();
   ir('results');
 }
@@ -1243,7 +1283,11 @@ function almacenPermiteEscribir(): boolean {
 }
 
 function repintarSistemas(): void {
-  pintarSistemas(sistemasGuardados.map((s) => modeloTarjetaSistema(s, idiomaActual)), idiomaActual);
+  pintarSistemas(
+    sistemasGuardados.map((s) => modeloTarjetaSistema(s, idiomaActual)),
+    idiomaActual,
+    location.protocol !== 'file:'
+  );
   const pie = document.getElementById('sis-pie');
   const t = textosDe(idiomaActual).sistemas;
   if (pie) pie.textContent = almacenPermiteEscribir() ? t.pie : t.pieBloqueado;
@@ -1299,9 +1343,19 @@ function confirmarGuardarSistema(nombre: string): void {
  * valor del snapshot mostrado — el de `configAnalizada` quedó del instante en
  * que se analizó. */
 function configConPosiciones(base: ConfiguracionGuardada): ConfiguracionGuardada {
+  return { ...base, ...posicionesMostradas() };
+}
+
+/** Lo que muestra el plano ahora (lo usan «Guardar» y «Mover en 3D»): los
+ * parlantes de la pestaña «Modificado» si es la activa (con «Análisis
+ * original», ninguno: la disposición automática), el asiento sólo con el
+ * candado abierto, y rack y mesa si se movieron. */
+function posicionesMostradas(): Pick<
+  ConfiguracionGuardada,
+  'candadoAbierto' | 'posicionParlanteIzq' | 'posicionParlanteDer' | 'posicionAsiento' | 'posicionRack' | 'posicionMesa'
+> {
   const snap = pestanaActiva === 'modificado' ? analisisModificado : null;
   return {
-    ...base,
     candadoAbierto: snap?.candadoAbierto ?? false,
     posicionParlanteIzq: snap?.disposicion.parlanteIzq,
     posicionParlanteDer: snap?.disposicion.parlanteDer,
@@ -1311,13 +1365,14 @@ function configConPosiciones(base: ConfiguracionGuardada): ConfiguracionGuardada
   };
 }
 
-/** Restaura las posiciones de un sistema guardado después de analizarlo —
- * mismo camino que volver de la vista 3D (`aplicarPosicionesSala3d`), con el
- * mismo recorte contra la sala (aquí las posiciones ya vienen validadas como
- * números finitos por `leerSistemas`, pero no necesariamente dentro de la
- * sala). Un sistema sin posiciones guardadas (todos los anteriores a esta
- * función, o guardados sobre «Análisis original») no cambia nada. */
-function restaurarPosicionesGuardadas(c: ConfiguracionGuardada): void {
+/** Restaura lo movido de un sistema después de analizarlo: de Mis sistemas
+ * («Vista simple» de una tarjeta) o de la sala 3D (su enlace «Vista simple»),
+ * con el recorte contra la sala de `retorno.ts` (las posiciones llegan
+ * validadas como números finitos, pero no necesariamente dentro de la sala).
+ * Sin posiciones (todo en su lugar automático) no cambia nada. */
+function restaurarPosicionesGuardadas(
+  c: Pick<ConfiguracionGuardada, 'posicionParlanteIzq' | 'posicionParlanteDer' | 'posicionAsiento' | 'posicionRack' | 'posicionMesa'>
+): void {
   if (!ultimoAnalisis) return;
   const r = recortarRetornoSala3d(
     { parlanteIzq: c.posicionParlanteIzq, parlanteDer: c.posicionParlanteDer, asiento: c.posicionAsiento, rack: c.posicionRack, mesa: c.posicionMesa },
@@ -1326,12 +1381,19 @@ function restaurarPosicionesGuardadas(c: ConfiguracionGuardada): void {
   if (r) aplicarPosicionesSala3d(r);
 }
 
+/** Lo que la vista simple sabe poner en sus controles: un sistema guardado o
+ * el estado de la sala 3D (que puede no tener parlantes ni amplificador). */
+type ConfiguracionAplicable = Pick<
+  EstadoGuardable,
+  'spk' | 'amp' | 'streamer' | 'dac' | 'W' | 'L' | 'H' | 'lvl' | 'genero' | 'muroFrontal' | 'muroPosterior' | 'muroIzquierdo' | 'muroDerecho' | 'piso' | 'techo'
+>;
+
 /** Vuelve a poner en los controles de Configurar lo que se guardó, pasando por
  * los mismos `pick`/`set*` de siempre (así el resumen, los pasos y las
  * validaciones no se enteran de que vino de un guardado). */
-function aplicarConfiguracion(c: ConfiguracionGuardada): void {
-  pick('spk', c.spk);
-  pick('amp', c.amp);
+function aplicarConfiguracion(c: ConfiguracionAplicable): void {
+  pick('spk', c.spk ?? '');
+  pick('amp', c.amp ?? '');
   pick('streamer', c.streamer ?? '');
   pick('dac', c.dac ?? '');
   for (const [id, valor] of [['in-W', c.W], ['in-L', c.L], ['in-H', c.H]] as const) {
@@ -1355,13 +1417,131 @@ function aplicarConfiguracion(c: ConfiguracionGuardada): void {
   setGenero(c.genero as Genero);
 }
 
-/** "Abrir": restaura la configuración y la analiza — se llega a Resultado. */
+/** ¿Puede este navegador abrir la sala 3D? Se prueba al momento de abrir (no
+ * al cargar la portada): crear un contexto WebGL cuesta, y se suelta en el
+ * acto. `sala3d.html` igual vuelve a probarlo con su escena. */
+function hayWebgl(): boolean {
+  try {
+    const lienzo = document.createElement('canvas');
+    const gl = lienzo.getContext('webgl2') ?? lienzo.getContext('webgl');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return gl !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** La sala 3D necesita la página servida por la red (como archivo, `file://`,
+ * no carga `sala3d.html` con su motor 3D) y WebGL. */
+function puedeAbrirSala3d(): boolean {
+  return location.protocol !== 'file:' && hayWebgl();
+}
+
+/** «Abrir» de Mis sistemas: en la sala 3D (ADR-019), que lee el sistema de
+ * la misma lista. Como archivo (`file://`) o sin WebGL, la sala 3D no abre:
+ * se abre en la vista simple, como antes. */
+function abrirSistemaEn3d(id: string): void {
+  if (!puedeAbrirSala3d()) {
+    abrirSistema(id);
+    return;
+  }
+  location.href = 'sala3d.html?sistema=' + encodeURIComponent(id);
+}
+
+/** "Abrir" en la vista simple: restaura la configuración y la analiza — se
+ * llega a Resultado. Lo que sólo conoce la sala 3D (subwoofers, elementos
+ * del muro, alfombra…) no se usa aquí. */
 function abrirSistema(id: string): void {
   const s = sistemasGuardados.find((x) => x.id === id);
   if (!s) return;
   aplicarConfiguracion(s.config);
   analizar();
   restaurarPosicionesGuardadas(s.config);
+  sistemaAbiertoEnVistaSimple = s.config;
+}
+
+/** Los formularios de siempre: el respaldo de la sala 3D (ADR-020). */
+function entrarAVistaSimple(): void {
+  enVistaSimple = true;
+  ir('config');
+}
+
+/** Configurar (ADR-020): la sala 3D, salvo que no pueda abrir (archivo, sin
+ * WebGL) o que, fuera de la portada, la persona esté en la vista simple. Con
+ * `ejemplo`, el sistema del mes. */
+function irAConfigurar(desdePortada: boolean, ejemplo = false): void {
+  const d = destinoConfigurar({ desdePortada, ejemplo, enVistaSimple, puedeSala3d: puedeAbrirSala3d() });
+  if (d.vista === 'sala3d') {
+    location.href = d.url;
+    return;
+  }
+  if (ejemplo) cargarEjemplo();
+  entrarAVistaSimple();
+}
+
+const LISTA_DE_CATEGORIA = {
+  spk: CATALOGO.parlantes,
+  amp: CATALOGO.amplificadores,
+  dac: CATALOGO.dacs,
+  streamer: CATALOGO.streamers,
+} as const;
+
+/** Un id de internet lleva su categoría adentro (`web:dac:...`). */
+const CATEGORIA_WEB: Record<CategoriaEquipo, string> = { spk: 'parlante', amp: 'amplificador', dac: 'dac', streamer: 'streamer' };
+
+/** Un equipo que esta página conoce: del catálogo, o hallado en internet y
+ * registrado aquí (en esta página o traído por la otra vista, ADR-021). */
+const existeEquipo = (categoria: CategoriaEquipo, id: string): boolean =>
+  LISTA_DE_CATEGORIA[categoria].some((x) => x.id === id) || (id.startsWith(`web:${CATEGORIA_WEB[categoria]}:`) && buscarEnRegistro(id) !== null);
+
+/** La pestaña (`sessionStorage`): `null` si el navegador no deja usarla. */
+function sesion(): AlmacenSesion | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** «Vista simple» de la sala 3D llega con `#vista-simple` (ADR-020): el
+ * sistema de la sala 3D pasa a la vista simple, con lo hallado en internet que
+ * viajó por la pestaña (ADR-021). Con parlantes y amplificador se analiza con
+ * lo que se movió, como «Vista simple» de Mis sistemas, y se llega a
+ * Resultado; si falta alguno, a los formularios con lo que haya. */
+function abrirVistaSimpleDesdeSala3d(): void {
+  sistemaAbiertoEnVistaSimple = null;
+  for (const equipo of recibirEquiposEnViaje(sesion())) registrarEquipo(equipo);
+  let texto: string | null = null;
+  try {
+    texto = localStorage.getItem(CLAVE_CONFIGURADOR);
+  } catch {
+    // Sin almacenamiento: la vista simple abre vacía.
+  }
+  if (texto === null) {
+    entrarAVistaSimple();
+    return;
+  }
+  const e = leerConfigurador(texto, existeEquipo);
+  aplicarConfiguracion(e);
+  if (!e.spk || !e.amp) {
+    entrarAVistaSimple();
+    return;
+  }
+  analizar();
+  restaurarPosicionesGuardadas(posicionesDeConfigurador(e));
+}
+
+/** Lo que sólo conoce la sala 3D, para «Mover en 3D»: el del sistema guardado
+ * que se abrió aquí, o lo último de la sala 3D (una sala nueva si no hay). */
+function baseSala3d(): EstadoConfigurador {
+  if (sistemaAbiertoEnVistaSimple) return configuradorDesdeConfig(sistemaAbiertoEnVistaSimple, existeEquipo);
+  let texto: string | null = null;
+  try {
+    texto = localStorage.getItem(CLAVE_CONFIGURADOR);
+  } catch {
+    // Sin almacenamiento: una sala nueva.
+  }
+  return leerConfigurador(texto, existeEquipo);
 }
 
 function pedirEliminarSistema(id: string): void {
@@ -1405,15 +1585,14 @@ function wireSistemas(): void {
     confirmarGuardarSistema(nombre);
   });
   document.getElementById('sis-lista')?.addEventListener('click', (ev) => {
-    const boton = (ev.target as HTMLElement).closest<HTMLElement>('[data-sis-abrir], [data-sis-eliminar]');
+    const boton = (ev.target as HTMLElement).closest<HTMLElement>('[data-sis-abrir], [data-sis-simple], [data-sis-eliminar]');
     if (!boton) return;
-    if (boton.dataset.sisAbrir) abrirSistema(boton.dataset.sisAbrir);
+    if (boton.dataset.sisAbrir) abrirSistemaEn3d(boton.dataset.sisAbrir);
+    else if (boton.dataset.sisSimple) abrirSistema(boton.dataset.sisSimple);
     else if (boton.dataset.sisEliminar) pedirEliminarSistema(boton.dataset.sisEliminar);
   });
-  document.getElementById('btn-sis-ejemplo')?.addEventListener('click', () => {
-    cargarEjemplo();
-    ir('config');
-  });
+  // «Explorar ejemplo»: en el configurador que se esté usando (ADR-020).
+  document.getElementById('btn-sis-ejemplo')?.addEventListener('click', () => irAConfigurar(false, true));
   document.querySelectorAll<HTMLButtonElement>('[data-nav-ir="sistemas"]').forEach((b) => {
     b.addEventListener('click', () => repintarSistemas());
   });
@@ -1479,78 +1658,53 @@ function irAVerEnAr(): void {
 }
 
 /**
- * "Mover en 3D" navega a sala3d.html (página separada, servida por red): el
- * arrastre de parlantes, asiento, rack y mesa vive ahí, no en el plano. Por
- * qué una página aparte y no una sección de ésta: `three` no puede ser
- * alcanzable desde este archivo — `vite-plugin-singlefile` lo inlinearía en
- * `index.html` (ADR-011). Mismo traspaso que `irAVerEnAr`: la ida va por la
- * URL (aquí no hay forma de compartir memoria entre dos documentos HTML); la
- * vuelta, por `localStorage` + `history.back()` (`aplicarRetornoSala3d`).
+ * «Mover en 3D» (ADR-021): el sistema de la vista simple pasa a la sala 3D (el
+ * configurador), que se abre con él. Viaja por `cadena.configurador`, el mismo
+ * estado que la sala 3D guarda y relee al recargar, así que nada depende de
+ * que el navegador guarde esta página en su caché (lo que pedía la vuelta con
+ * «Listo» de ADR-012, lección 013). `three` sigue sin ser alcanzable desde
+ * este archivo (ADR-011): sólo se escribe el estado y se navega.
  *
- * Lo que se manda es lo que el plano muestra AHORA (la disposición de la
- * pestaña activa), no lo recalculado: los parlantes siempre, el asiento sólo
- * con el candado abierto (cerrado, la página 3D lo deriva sola de los
- * parlantes — `calcularDisposicionManual` reproduce la disposición
- * automática exacta), y rack y mesa si ya se habían movido. Los materiales
- * de los muros, piso y techo son los del análisis mostrado; el resto de los
- * campos de la sala en 3D (apertura, elementos de muro, apoyo, asiento) los
- * lee de `estado`, donde hoy sólo valen sus valores por defecto.
+ * Manda lo analizado (`estadoAnalizado`, el mismo instante que «Guardar») y
+ * lo que muestra el plano: los parlantes de la pestaña activa y el asiento sólo
+ * con el candado abierto (`posicionesMostradas`). Lo que sólo conoce la sala
+ * 3D —subwoofers, elementos del muro, alfombra, y dónde quedaron el rack y el
+ * comedor— sigue como estaba allí, o como lo trae el sistema guardado que se
+ * abrió aquí (`baseSala3d`). Lo hallado en internet, que la sala 3D no
+ * guarda, viaja aparte por la pestaña. Volver: «Vista simple» de la sala 3D
+ * (`abrirVistaSimpleDesdeSala3d`). Sin almacenamiento, la sala 3D abre con lo
+ * suyo.
  */
 function irAMoverEn3d(): void {
-  if (!ultimoAnalisis || !ultimoPlano) return;
-  if (location.protocol === 'file:') {
+  if (!ultimoAnalisis || !estadoAnalizado) return;
+  if (!puedeAbrirSala3d()) {
     const t = textosDe(idiomaActual).sala3d;
-    abrirPopup(t.noSoportadoTitulo, t.noSoportadoCuerpo);
+    abrirPopup(t.noSoportadoTitulo, location.protocol === 'file:' ? t.noSoportadoCuerpo : t.noSoportadoSinWebgl);
     return;
   }
-  const a = ultimoAnalisis;
-  const d = ultimoPlano.disposicion;
-  const formaParlante = formaDeParlante(a.spk);
-  const estado3d: EstadoSala3d = {
-    sala: ultimoPlano.sala,
-    abiertaHacia: estado.abiertaHacia,
-    tamanoAperturaM: estado.tamanoAperturaM,
-    muroFrontal: a.materiales.muroFrontal,
-    muroPosterior: a.materiales.muroPosterior,
-    muroIzquierdo: a.materiales.muroIzquierdo,
-    muroDerecho: a.materiales.muroDerecho,
-    elementoMuroFrontal: estado.elementoMuroFrontal,
-    elementoMuroPosterior: estado.elementoMuroPosterior,
-    elementoMuroIzquierdo: estado.elementoMuroIzquierdo,
-    elementoMuroDerecho: estado.elementoMuroDerecho,
-    piso: a.materiales.piso,
-    techo: a.materiales.techo,
-    apoyoParlantes: estado.apoyoParlantes,
-    asiento: estado.asiento,
-    parlanteIzq: { presente: true, forma: formaParlante },
-    parlanteDer: { presente: true, forma: formaParlante },
-    amplificador: { presente: true, forma: formaDeAmplificador(a.amp) },
-    streamer: { presente: a.streamer !== null, forma: a.streamer ? formaDeFuente(a.streamer) : FORMA_FUENTE_POR_DEFECTO },
-    dac: { presente: a.dac !== null, forma: a.dac ? formaDeFuente(a.dac) : FORMA_FUENTE_POR_DEFECTO },
-    posicionParlanteIzq: d.parlanteIzq,
-    posicionParlanteDer: d.parlanteDer,
-    posicionAsiento: estado.candadoAbierto ? d.puntoDulce : undefined,
-    posicionRack: rackManual ?? undefined,
-    posicionMesa: mesaManual ?? undefined,
-  };
+  const p = posicionesMostradas();
+  const e = configuradorDesdeVistaSimple(
+    { ...estadoAnalizado, posicionParlanteIzq: p.posicionParlanteIzq, posicionParlanteDer: p.posicionParlanteDer, posicionAsiento: p.posicionAsiento },
+    baseSala3d(),
+    existeEquipo
+  );
   try {
-    // Un retorno viejo (de un viaje abandonado) no puede colarse como si
-    // fuera de éste: se empieza siempre sin clave.
-    localStorage.removeItem(CLAVE_RETORNO_SALA3D);
+    localStorage.setItem(CLAVE_CONFIGURADOR, serializarConfigurador(e));
   } catch {
-    // sin localStorage tampoco habrá retorno: la página 3D igual abre.
+    // Sin almacenamiento la sala 3D no recibe el sistema: abre con lo suyo.
   }
-  location.href = 'sala3d.html?' + codificarEstadoSala3d(estado3d);
+  mandarEquiposEnViaje(sesion(), [e.spk, e.amp, e.dac, e.streamer], buscarEnRegistro);
+  location.href = PAGINA_SALA3D;
 }
 
-/** Aplica al análisis en memoria lo que se movió en la vista 3D (o lo que
- * trae un sistema guardado): fija los overrides y recalcula, como si se
- * hubiera pulsado el viejo botón RECALCULAR. Rack y mesa no tienen efecto
- * acústico — sólo se recuerdan; si es lo único que se movió, no hay nada que
- * recalcular (no aparece una pestaña «Modificado» idéntica a la original).
- * Arrastrar el ASIENTO abre el candado; si no se arrastró, el candado queda
- * como estaba (con el candado cerrado, el asiento sigue a los parlantes y se
- * recalcula derivado, igual que en la vista 3D). `r` ya viene recortado. */
+/** Aplica al análisis en memoria lo movido que trae un sistema guardado o la
+ * sala 3D (`restaurarPosicionesGuardadas`): fija los overrides y recalcula,
+ * como si se hubiera pulsado el viejo botón RECALCULAR. Rack y mesa no tienen
+ * efecto acústico — sólo se recuerdan; si es lo único que se movió, no hay
+ * nada que recalcular (no aparece una pestaña «Modificado» idéntica a la
+ * original). Un ASIENTO movido abre el candado; si no, el candado queda como
+ * estaba (con el candado cerrado, el asiento sigue a los parlantes y se
+ * recalcula derivado, igual que en la sala 3D). `r` ya viene recortado. */
 function aplicarPosicionesSala3d(r: RetornoSala3d): void {
   if (!ultimoAnalisis) return;
   if (r.rack) rackManual = r.rack;
@@ -1567,31 +1721,6 @@ function aplicarPosicionesSala3d(r: RetornoSala3d): void {
     estado.candadoAbierto = true;
   }
   recalcular();
-}
-
-/**
- * Vuelta de `sala3d.html` (listener de `pageshow`, ver wireEventos): lee la
- * clave de `localStorage` que dejó «Listo», la BORRA en el mismo gesto (de un
- * solo uso) y, si hay un análisis en memoria, aplica lo que se movió.
- *
- * Sin análisis en memoria (carga en frío, o el navegador no restauró esta
- * página y la recargó) no hay a qué aplicarlo: se descarta, pero igual se
- * borra — una clave que sobrevive a su viaje se aplicaría después a otro
- * análisis. Es la misma limitación que ya tiene `ar.html` (ADR-006: el
- * estado del análisis vive en memoria, no en la URL): la vuelta sólo
- * conserva el análisis si el navegador restaura la página desde su caché.
- */
-function aplicarRetornoSala3d(): void {
-  let texto: string | null = null;
-  try {
-    texto = localStorage.getItem(CLAVE_RETORNO_SALA3D);
-    if (texto !== null) localStorage.removeItem(CLAVE_RETORNO_SALA3D);
-  } catch {
-    return; // sin localStorage no hay retorno posible
-  }
-  if (!ultimoAnalisis) return;
-  const r = leerRetornoSala3d(texto, ultimoAnalisis.sala);
-  if (r) aplicarPosicionesSala3d(r);
 }
 
 /** Destino del enlace `mailto:` de respaldo cuando el sitio corre por
@@ -1974,12 +2103,11 @@ function cargarEjemplo(): void {
 }
 
 function wireEventos(): void {
-  document.getElementById('btn-entrar')?.addEventListener('click', () => ir('config'));
+  // La portada abre la sala 3D; «Vista simple», los formularios (ADR-020).
+  document.getElementById('btn-entrar')?.addEventListener('click', () => irAConfigurar(true));
+  document.getElementById('btn-probar-ejemplo')?.addEventListener('click', () => irAConfigurar(true, true));
+  document.getElementById('btn-vista-simple')?.addEventListener('click', entrarAVistaSimple);
   document.getElementById('btn-cargar-ejemplo')?.addEventListener('click', () => cargarEjemplo());
-  document.getElementById('btn-probar-ejemplo')?.addEventListener('click', () => {
-    cargarEjemplo();
-    ir('config');
-  });
   document.querySelectorAll<HTMLButtonElement>('[data-abrir-equipo]').forEach((b) => {
     b.addEventListener('click', () => {
       (document.getElementById(`dlg-equipo-${b.dataset.abrirEquipo}`) as HTMLDialogElement | null)?.showModal();
@@ -2018,6 +2146,12 @@ function wireEventos(): void {
     .forEach((boton) => {
       const clave = boton.dataset.infoAbrir;
       boton.addEventListener('click', () => {
+        // «Configurar» lleva al configurador que corresponde (ADR-020); los de
+        // la portada llevan `data-portada`.
+        if (boton.dataset.navIr === 'config') {
+          irAConfigurar(boton.hasAttribute('data-portada'));
+          return;
+        }
         ir(boton.dataset.navIr as Pantalla, clave ? () => abrirTarjetaGuia(clave) : undefined);
       });
     });
@@ -2108,12 +2242,6 @@ function wireEventos(): void {
   document.getElementById('btn-candado')?.addEventListener('click', () => setCandado(!estado.candadoAbierto));
   document.getElementById('btn-ver-ar')?.addEventListener('click', irAVerEnAr);
   document.getElementById('btn-mover-3d')?.addEventListener('click', irAMoverEn3d);
-  // `pageshow` y no `DOMContentLoaded`: es el único evento que también
-  // dispara cuando el navegador RESTAURA esta página desde su caché de
-  // adelante/atrás (bfcache) al volver de `sala3d.html` con `history.back()`
-  // — ahí no se vuelve a ejecutar ningún script, y la memoria del análisis
-  // (`ultimoAnalisis`, las pestañas) sigue intacta, igual que con `ar.html`.
-  window.addEventListener('pageshow', aplicarRetornoSala3d);
 
   document.getElementById('btn-an')?.addEventListener('click', analizar);
 
@@ -2151,6 +2279,17 @@ function main(): void {
   refrescar();
   sistemasGuardados = leerSistemas(almacenLocal());
   repintarSistemas();
+  // Desde la sala 3D, «Mis sistemas» llega con `#sistemas` (ADR-019). La
+  // marca se quita: recargar después de navegar no tiene que volver aquí.
+  if (location.hash === '#sistemas') {
+    ir('sistemas');
+    history.replaceState(history.state, '', location.pathname + location.search);
+  }
+  // «Vista simple» de la sala 3D llega con `#vista-simple` (ADR-020).
+  if (location.hash === HASH_VISTA_SIMPLE) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    abrirVistaSimpleDesdeSala3d();
+  }
 
   // Hook de devtools, ya no el único camino a "Documento" (tiene su propia
   // pestaña en .head-nav) — se conserva como atajo para saltar la

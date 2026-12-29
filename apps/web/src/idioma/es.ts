@@ -132,6 +132,8 @@ export const es = {
     configurar: 'Configurar ↗',
     ejemplo: 'Explorar ejemplo',
     abrir: 'Abrir ↗',
+    // «Abrir» lleva a la sala 3D; esto abre el mismo sistema en la vista simple.
+    abrirSimple: 'Vista simple',
     eliminar: 'Eliminar',
     pie: 'Almacenamiento local del navegador · sin sincronización.',
     pieBloqueado: 'El navegador no permite guardar en este momento (almacenamiento bloqueado): los sistemas guardados no se conservarán.',
@@ -288,6 +290,9 @@ export const es = {
     pcDatosNota:
       'Si tu equipo no está en el catálogo, el buscador lo busca solo en internet: entra siempre con confianza baja y su fuente a la vista.',
     pcProbarEjemplo: 'Probar un ejemplo',
+    /** Junto a «Configurar mi sistema», que abre la sala 3D: los formularios
+     * de siempre, para equipos sin 3D o lectores de pantalla (ADR-020). */
+    pcVistaSimple: 'Vista simple, sin 3D',
     pcMasGuia: 'Más en la guía',
   },
 
@@ -764,23 +769,32 @@ export const es = {
   },
 
   // sala3d.html — página aparte (ADR-011, three.js no puede entrar al
-  // grafo de main.ts). Sin consulta en la URL es el configurador en 3D
-  // (sala3d/configurador.ts): el sistema se arma dentro de la sala y el
-  // resultado del motor se ve en vivo. Con la consulta de «Mover en 3D» de la
-  // vista simple, sólo se arrastra y «Listo» vuelve al análisis
-  // (sala3d/moverDesdeSimple.ts, ADR-012).
+  // grafo de main.ts): el configurador en 3D (sala3d/configurador.ts). El
+  // sistema se arma dentro de la sala y el resultado del motor se ve en vivo.
+  // «Mover en 3D» de la vista simple también abre aquí, con ese sistema
+  // (ADR-021).
   sala3d: {
     titulo: 'The Hifi Match · Tu sala en 3D',
-    tituloMover: 'The Hifi Match · Mover en 3D',
     marcaSub: 'Tu sala en 3D',
     vistaAria: 'Tu sala en 3D',
     panelAria: 'Arma tu sistema',
     seccionesAria: 'Partes del sistema',
     herramientasAria: 'Vista de la sala',
+    // La vista se alcanza con Tab (sala3d-especificacion.md, «Accesibilidad»):
+    // su nombre dice qué hacen las teclas y que todo está también en el panel.
+    lienzoAria3d: 'Vista 3D de la sala. Con el foco aquí, las flechas giran la vista; con Mayús, la desplazan; + y − acercan o alejan. Todo lo que muestra está también en el panel.',
+    lienzoAriaPlanta: 'Planta de la sala. Con el foco aquí, las flechas la desplazan; + y − acercan o alejan. Todo lo que muestra está también en el panel.',
     vistaSimple: 'Vista simple',
     otroIdioma: 'English',
+    // Mis sistemas desde la sala 3D (ADR-019): el cuadro usa los textos de `sistemas`.
+    botonGuardar: 'Guardar',
+    misSistemas: 'Mis sistemas',
     cargando: 'Cargando tu sala…',
     sinWebgl: 'Este navegador no pudo abrir la vista 3D. Prueba con Chrome o Safari actualizados, o usa la vista simple.',
+    // Sin fluidez (ADR-023): primero se apagan solas las sombras, sin aviso; si
+    // sigue lenta, este aviso sobre la sala, con «Vista simple» al lado.
+    fluidezAviso: 'La sala 3D va lenta en este equipo, aun con las sombras apagadas. La vista simple calcula lo mismo, con formularios.',
+    fluidezSeguir: 'Seguir en 3D',
     botonLibre: 'Mover libre',
     botonEjemplo: 'Ejemplo',
     botonPlanta: 'Planta',
@@ -800,6 +814,8 @@ export const es = {
       streamer: 'Buscar streamer por marca o modelo',
     },
     notaOpcional: 'Es opcional: sin él, el resultado se calcula con el resto del sistema.',
+    // Sólo para lectores de pantalla: cuántos equipos muestra la lista al escribir.
+    resultadosEnLista: (p: { n: string }): string => (p.n === '1' ? '1 equipo en la lista' : `${p.n} equipos en la lista`),
     // Subwoofer: uno o dos, fuera del catálogo y sólo dibujados (el motor
     // todavía no calcula graves: yo/pendientes.md).
     seccionSub: 'Subwoofer',
@@ -1029,12 +1045,10 @@ export const es = {
     /** Los grupos del veredicto dentro de la frase (la vista simple los nombra como sus tarjetas). */
     grupoFrase: { potencia: 'la potencia', acopleElectrico: 'el acople eléctrico', sala: 'la sala' },
     etiquetaAngulo: (p: { grados: string }): string => `${p.grados}°`,
-    // «Mover en 3D» desde la vista simple (ADR-012).
-    encabezado: 'Mover parlantes y asiento en 3D',
-    aviso: 'Arrastra un parlante, el asiento o el rack (amplificador, streamer y DAC juntos) para probar otra disposición. Al tocar «Listo», esa posición vuelve al análisis.',
-    botonListo: 'Listo',
+    // «Mover en 3D» de la vista simple, cuando la sala 3D no puede abrir (ADR-021).
     noSoportadoTitulo: 'Vista 3D no disponible',
     noSoportadoCuerpo: 'Esta función necesita el sitio en línea — no funciona al abrir una copia descargada de la página directamente desde el disco.',
+    noSoportadoSinWebgl: 'Este navegador no puede mostrar la sala en 3D. Prueba con Chrome o Safari actualizados.',
   },
 
   motor: {

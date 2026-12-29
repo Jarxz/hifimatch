@@ -117,6 +117,13 @@ function nombreSeccion(s: Seccion, idioma: Idioma): string {
   }[s];
 }
 
+/** El título de cada sección, al empezar su cuerpo: oculto en pantalla (el
+ * chip marcado ya lo dice) y encabezado para quien recorre la página con un
+ * lector de pantalla. */
+export function modeloTituloSeccion(s: Seccion, idioma: Idioma): string {
+  return `<h2 class="oculto">${nombreSeccion(s, idioma)}</h2>`;
+}
+
 /** Los chips de arriba del panel: `aria-pressed` = la sección abierta; la
  * clase `on` (✓ en pantalla, texto oculto para lectores) = equipo elegido. */
 export function modeloChips(e: EstadoConfigurador, activa: Seccion, idioma: Idioma): string {
@@ -210,8 +217,20 @@ export function modeloSeccionEquipo(categoria: CategoriaEquipo, eq: EquipoElegid
     modeloEquipoActual(categoria, eq, idioma) +
     `<input id="q" type="search" autocomplete="off" spellcheck="false" aria-label="${t.buscarAria[categoria]}" placeholder="${placeholder}">` +
     nota +
-    `<div id="res" aria-live="polite"></div>`
+    // Sin aria-live: la lista entera se leería en cada tecla. El aviso corto
+    // va en `#res-estado` (`textoEstadoResultados`).
+    `<div id="res"></div>`
   );
+}
+
+/** Lo que oye un lector de pantalla mientras se busca: cuántos equipos
+ * muestra la lista y lo que dice la búsqueda («Buscando tu equipo…», «No lo
+ * encontramos…»), en una línea. Vacío si no hay nada que decir. */
+export function textoEstadoResultados(n: number, estado: string, idioma: Idioma): string {
+  const partes: string[] = [];
+  if (n > 0) partes.push(textosDe(idioma).sala3d.resultadosEnLista({ n: num(n, 0, idioma) }));
+  if (estado.trim()) partes.push(estado.trim());
+  return partes.join('. ');
 }
 
 export type CampoDeslizador = 'W' | 'L' | 'H' | 'tamanoAperturaM' | 'giroParlantesGrados';
@@ -234,11 +253,14 @@ export function textoCruce(c: CruceEjes, idioma: Idioma): string {
   return t[c.tipo];
 }
 
+/** El nombre es sólo el rótulo (`aria-labelledby`: la etiqueta envuelve
+ * también el valor) y el valor se lee como se ve, «3,6 m», no «3.6»
+ * (`aria-valuetext`, que `configurador.ts` sigue al mover). */
 function deslizador(campo: CampoDeslizador, rotulo: string, valor: number, idioma: Idioma): string {
   const lim = LIMITES[campo];
   return (
-    `<label class="row" for="r-${campo}"><span>${rotulo}</span>` +
-    `<input type="range" id="r-${campo}" data-campo="${campo}" min="${lim.min}" max="${lim.max}" step="${lim.paso}" value="${valor}">` +
+    `<label class="row" for="r-${campo}"><span id="l-${campo}">${rotulo}</span>` +
+    `<input type="range" id="r-${campo}" data-campo="${campo}" min="${lim.min}" max="${lim.max}" step="${lim.paso}" value="${valor}" aria-labelledby="l-${campo}" aria-valuetext="${textoMedida(campo, valor, idioma)}">` +
     `<output id="o-${campo}" for="r-${campo}">${textoMedida(campo, valor, idioma)}</output></label>`
   );
 }
@@ -353,4 +375,14 @@ export function fraseResultado(hay: { spk: boolean; amp: boolean }, veredicto: R
   if (!hay.spk || !veredicto) return { titulo: t.fraseFaltaSpk, subtitulo: t.fraseFaltaSub, tono: null };
   const { tituloHtml, subtextoHtml } = tituloYSubtextoVeredicto(veredicto, idioma, t.grupoFrase);
   return { titulo: tituloHtml, subtitulo: subtextoHtml, tono: veredicto.general };
+}
+
+/** La frase sobre la sala en una sola oración, para el aviso a lectores de
+ * pantalla (`#frase-anuncio`): el título y el detalle, sin punto doble ni un
+ * punto después de una pregunta o de puntos suspensivos. */
+export function textoAnuncioFrase(f: Pick<Frase, 'titulo' | 'subtitulo'>): string {
+  const titulo = f.titulo.trim();
+  const sub = f.subtitulo.trim();
+  if (!titulo || !sub) return titulo || sub;
+  return /[.!?…:]$/.test(titulo) ? `${titulo} ${sub}` : `${titulo}. ${sub}`;
 }

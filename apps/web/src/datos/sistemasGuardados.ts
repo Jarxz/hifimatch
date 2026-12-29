@@ -14,6 +14,12 @@ import { CREST_FACTOR_DB } from '../../../../packages/engine/src/genero.ts';
 import { validarDimension } from '../vista/dimensiones.ts';
 import { SALA3D_POR_DEFECTO } from '../estado.ts';
 import type { NivelUI, AbiertaHacia, ElementoMuro, ApoyoParlantes, AsientoTipo } from '../estado.ts';
+import type { FormaParlante } from '../../../../packages/data/src/forma.ts';
+import { OPCIONES, LIMITES, MUROS } from '../sala3d/estadoConfigurador.ts';
+import type { GiroParlantes } from '../sala3d/estadoConfigurador.ts';
+import type { CantidadSubwoofers, TamanoSubwoofer, UbicacionSubwoofers } from '../sala3d/geometriaSala3d.ts';
+import { TIPOS_ELEMENTO, CUBIERTAS, MAX_ELEMENTOS, esIdElemento } from '../sala3d/elementosMuro.ts';
+import type { ElementoEnMuro } from '../sala3d/elementosMuro.ts';
 
 export const CLAVE_ALMACEN = 'cadena.sistemas';
 /** v1→v2 (sala3d-especificacion.md, Etapa 1): se agregan los campos de la
@@ -23,7 +29,12 @@ export const CLAVE_ALMACEN = 'cadena.sistemas';
  * sistema completo. No es "reparar un dato inválido" (la regla de
  * `revalidar, nunca reparar` de la cabecera sigue intacta para cada campo
  * que v1 sí tenía): es aplicar, a un registro de antes de la función, el
- * mismo default declarado que ya usa cualquier sala sin tocar. */
+ * mismo default declarado que ya usa cualquier sala sin tocar.
+ *
+ * Lo que sólo conoce la sala 3D (etapa 4: forma de los parlantes, alfombra,
+ * giro, subwoofers, elementos del muro) entra SIN cambiar de versión, como
+ * campos opcionales (ADR-019): con otra versión, una pestaña abierta con el
+ * sitio anterior vería la lista vacía y, al guardar ahí, la reemplazaría. */
 export const VERSION_ALMACEN = 2;
 export const MAX_SISTEMAS = 30;
 export const LARGO_MAX_NOMBRE = 80;
@@ -75,6 +86,24 @@ export interface ConfiguracionGuardada {
   posicionAsiento?: PosicionGuardada;
   posicionRack?: PosicionGuardada;
   posicionMesa?: PosicionGuardada;
+
+  // --- Lo que sólo conoce la sala 3D (etapa 4, ADR-019) — opcionales: ausente
+  // = lo de una sala nueva, que pone la sala 3D al abrir (`estadoDesdeCrudo`).
+  // La vista simple no los usa ni los guarda. Sólo dibujo, salvo los
+  // subwoofers, que dan el grave del mapa de graves (ADR-016).
+  formaParlante?: FormaParlante;
+  alfombra?: boolean;
+  giroParlantes?: GiroParlantes;
+  giroParlantesGrados?: number;
+  subwoofers?: CantidadSubwoofers;
+  tamanoSubwoofer?: TamanoSubwoofer;
+  ubicacionSubwoofers?: UbicacionSubwoofers;
+  /** Los elementos sueltos de los muros (ADR-017). Presentes, los
+   * `elementoMuro*` son sólo lo que cubre el muro entero (`CUBIERTAS`);
+   * ausentes, pueden traer un valor de antes que la sala 3D convierte. */
+  elementos?: ElementoEnMuro[];
+  posicionSub1?: PosicionGuardada;
+  posicionSub2?: PosicionGuardada;
 }
 
 export interface SistemaGuardado {
@@ -178,6 +207,75 @@ function validarCamposLegado(c: Record<string, unknown>): CamposLegado | null {
   };
 }
 
+type Extras3d = Pick<
+  ConfiguracionGuardada,
+  'formaParlante' | 'alfombra' | 'giroParlantes' | 'giroParlantesGrados' | 'subwoofers' | 'tamanoSubwoofer' | 'ubicacionSubwoofers' | 'elementos' | 'posicionSub1' | 'posicionSub2'
+>;
+
+/** Los elementos sueltos de los muros: `null` si la lista o uno de ellos no
+ * vale (id de `siguienteId` sin repetir, muro, tipo y números finitos). Las
+ * medidas no se acotan aquí: la sala 3D las recorta al abrir
+ * (`normalizarElementos`), igual que las posiciones (`clampPosicionParlante`). */
+function validarElementos(v: unknown): ElementoEnMuro[] | null {
+  if (!Array.isArray(v) || v.length > MAX_ELEMENTOS) return null;
+  const salida: ElementoEnMuro[] = [];
+  const vistos = new Set<string>();
+  for (const x of v as unknown[]) {
+    if (typeof x !== 'object' || x === null) return null;
+    const { id, muro, tipo, posM, alturaM } = x as Record<string, unknown>;
+    if (!esIdElemento(id) || vistos.has(id)) return null;
+    if (typeof muro !== 'string' || !(MUROS as readonly string[]).includes(muro)) return null;
+    if (typeof tipo !== 'string' || !(TIPOS_ELEMENTO as readonly string[]).includes(tipo)) return null;
+    if (!esNumero(posM) || !esNumero(alturaM)) return null;
+    vistos.add(id);
+    salida.push({ id, muro: muro as ElementoEnMuro['muro'], tipo: tipo as ElementoEnMuro['tipo'], posM, alturaM });
+  }
+  return salida;
+}
+
+/** Lo que sólo conoce la sala 3D: cada campo es opcional, pero uno presente
+ * y mal formado invalida el sistema entero (`null`), como una posición. El
+ * resultado lleva sólo las claves presentes: un sistema de la vista simple
+ * no gana ninguna. Las listas son las de la sala 3D (`OPCIONES`, `LIMITES`):
+ * lo que ella ofrece, aquí vale. */
+function validarExtras3d(c: Record<string, unknown>): Extras3d | null {
+  const salida: Record<string, unknown> = {};
+  const listas: ReadonlyArray<[keyof Extras3d, readonly string[]]> = [
+    ['formaParlante', OPCIONES.formaParlante],
+    ['giroParlantes', OPCIONES.giroParlantes],
+    ['subwoofers', OPCIONES.subwoofers],
+    ['tamanoSubwoofer', OPCIONES.tamanoSubwoofer],
+    ['ubicacionSubwoofers', OPCIONES.ubicacionSubwoofers],
+  ];
+  for (const [k, lista] of listas) {
+    const v = c[k];
+    if (v === undefined) continue;
+    if (typeof v !== 'string' || !lista.includes(v)) return null;
+    salida[k] = v;
+  }
+  if (c.alfombra !== undefined) {
+    if (typeof c.alfombra !== 'boolean') return null;
+    salida.alfombra = c.alfombra;
+  }
+  if (c.giroParlantesGrados !== undefined) {
+    const g = c.giroParlantesGrados;
+    const { min, max } = LIMITES.giroParlantesGrados;
+    if (!esNumero(g) || g < min || g > max) return null;
+    salida.giroParlantesGrados = g;
+  }
+  if (c.elementos !== undefined) {
+    const elementos = validarElementos(c.elementos);
+    if (!elementos) return null;
+    salida.elementos = elementos;
+  }
+  for (const k of ['posicionSub1', 'posicionSub2'] as const) {
+    const p = posicionOpcional(c[k]);
+    if (p === INVALIDA) return null;
+    if (p) salida[k] = p;
+  }
+  return salida as Extras3d;
+}
+
 /** Revalida una configuración leída del almacenamiento (VERSION_ALMACEN 2):
  * `null` si cualquier campo no es válido. Los ids deben existir HOY en el
  * catálogo curado. Para un registro de VERSION_ALMACEN 1, ver `migrarV1`. */
@@ -202,6 +300,13 @@ export function validarConfiguracion(x: unknown): ConfiguracionGuardada | null {
   const posMesa = posicionOpcional(c.posicionMesa);
   if (posIzq === INVALIDA || posDer === INVALIDA || posAsiento === INVALIDA || posRack === INVALIDA || posMesa === INVALIDA) return null;
 
+  const extras = validarExtras3d(c);
+  if (!extras) return null;
+  // Con elementos sueltos, lo que cubre el muro entero es una cobertura: un
+  // valor de antes (un librero como «elemento del muro») ya no cabe ahí.
+  const cubiertas = [c.elementoMuroFrontal, c.elementoMuroPosterior, c.elementoMuroIzquierdo, c.elementoMuroDerecho];
+  if (extras.elementos && !cubiertas.every((v) => (CUBIERTAS as readonly unknown[]).includes(v))) return null;
+
   return {
     ...legado,
     abiertaHacia: c.abiertaHacia as AbiertaHacia,
@@ -218,6 +323,7 @@ export function validarConfiguracion(x: unknown): ConfiguracionGuardada | null {
     posicionAsiento: posAsiento,
     posicionRack: posRack,
     posicionMesa: posMesa,
+    ...extras,
   };
 }
 
@@ -236,8 +342,9 @@ function migrarV1(x: unknown): ConfiguracionGuardada | null {
 
 /** Lo que `main.ts` tiene en `estado` + lo que sólo vive en memoria mientras
  * se arrastra (posiciones manuales, candado) — estructural: no importa el
- * módulo. Las posiciones son opcionales: ausentes = disposición automática. */
-export type EstadoGuardable = {
+ * módulo. Las posiciones son opcionales: ausentes = disposición automática.
+ * La sala 3D (`sala3d/sistemasSala3d.ts`) pasa además lo que sólo ella conoce. */
+export type EstadoGuardable = Extras3d & {
   spk: string | null;
   amp: string | null;
   streamer: string | null;

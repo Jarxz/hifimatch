@@ -31,11 +31,12 @@ import { defineConfig } from 'vite';
  * de three.js, nunca puede inlinearse en index.html — confirmado con un
  * build real: un `import('three')` dinámico detrás de una condición en
  * runtime igual terminó adentro de dist/index.html y disparó el canario de
- * verificar-build.mjs). Página real del sitio (no de prueba): main.ts
- * (irAMoverEn3d) arma la sala/equipos/posición actual y navega aquí por la
- * URL (sala3d/estadoUrl.ts); la vuelta usa localStorage + history.back()
- * (ver sala3d/entrada.ts, guardarYvolver) — son documentos HTML separados,
- * no hay memoria de JS que compartir entre ambos de otra forma.
+ * verificar-build.mjs). Página real del sitio (no de prueba): el
+ * configurador en 3D. main.ts (irAMoverEn3d, «Abrir» de Mis sistemas, la
+ * portada) le pasa el sistema por localStorage (`cadena.configurador`, o
+ * `?sistema=`), y la vuelta a la vista simple es `index.html#vista-simple`
+ * (ADR-019, ADR-020, ADR-021) — son documentos HTML separados, no hay memoria
+ * de JS que compartir entre ambos de otra forma.
  */
 export default defineConfig({
   base: './',

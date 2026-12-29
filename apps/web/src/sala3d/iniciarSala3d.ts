@@ -16,6 +16,10 @@
  * (mover un deslizador mientras cae un equipo) no la corta. Nunca bloquean:
  * `terminarAnimaciones` deja todo en su posición final. Con «reducir
  * movimiento», ni caída ni viaje de cámara.
+ *
+ * Fluidez (ADR-023): mientras algo se anima, cada intervalo entre dos cuadros
+ * seguidos va a `onIntervaloCuadro`; quien llama decide (`fluidez.ts`) y apaga
+ * las sombras con `ponerSombras`.
  */
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -58,6 +62,12 @@ export interface CallbacksSala3d {
   onTocarElemento?(id: string, muro: MuroTocado): void;
   /** Cualquier toque o rueda sobre la sala, antes de interpretarlo. */
   onInteraccion(): void;
+  /** El tiempo entre dos cuadros seguidos de una animación (órbita, entrada o
+   * salida de un equipo), en ms; nunca el de un cuadro suelto. No llegan los
+   * dos siguientes a una reconstrucción, a un cambio de tamaño o de sombras, ni
+   * a la pestaña oculta: llevan una compilación o una pausa, no el costo de
+   * animar (ADR-023). */
+  onIntervaloCuadro?(ms: number): void;
 }
 
 export interface CambioEquipos {
@@ -82,6 +92,9 @@ export interface ControladorSala3d {
   volverAVistaGeneral(): void;
   terminarAnimaciones(): void;
   ponerEtiquetaAngulo(texto: string | null): void;
+  /** Las sombras suaves de la luz principal (ADR-023); las de contacto bajo
+   * cada objeto no cambian. */
+  ponerSombras(encendidas: boolean): void;
   dispose(): void;
 }
 
@@ -103,6 +116,21 @@ const RADIO_MIN = 2;
 const RADIO_MAX = 40;
 /** Menos de esto entre bajar y subir el dedo es un toque, no un arrastre. */
 const UMBRAL_TOQUE_PX = 5;
+/** Lo mismo que el arrastre, con el teclado (sala3d-especificacion.md,
+ * «Accesibilidad»): un paso por tecla. La altura, entre los límites del
+ * arrastre. */
+const FLECHAS: Readonly<Record<string, { x: number; y: number }>> = {
+  ArrowLeft: { x: -1, y: 0 },
+  ArrowRight: { x: 1, y: 0 },
+  ArrowUp: { x: 0, y: -1 },
+  ArrowDown: { x: 0, y: 1 },
+};
+const PASO_GIRO_RAD = Math.PI / 18;
+const PASO_ALTURA_RAD = 0.08;
+const PASO_DESPLAZAR_PX = 48;
+const PASO_ACERCAR = 0.85;
+const ALTURA_MIN_RAD = 0.12;
+const ALTURA_MAX_RAD = 1.45;
 // «Cómo entran los equipos» (sala3d-especificacion.md).
 const DUR_CAIDA_S = 0.6;
 const DUR_REBOTE_S = 0.25;
@@ -124,11 +152,24 @@ interface Orbita {
 }
 const CLAVES_ORBITA = ['a', 'e', 'r', 'tx', 'ty', 'tz'] as const;
 
+/** El reloj de una entrada o una salida: `inicio` (ms) es `null` hasta que
+ * se dibuja su primer cuadro, y entonces empieza a contar (más `desfaseMs`).
+ * El primer cuadro después de reconstruir la escena compila materiales y
+ * sube la geometría nueva: en un equipo lento tarda cientos de milisegundos,
+ * y con el reloj ya corriendo la caída se veía desde la mitad (lección 021). */
+interface Entrada {
+  inicio: number | null;
+  desfaseMs: number;
+}
 interface Salida {
   objeto: THREE.Object3D;
-  inicio: number;
+  inicio: number | null;
   y0: number;
   materiales: THREE.Material[];
+}
+/** Segundos desde el inicio de una entrada o salida; 0 mientras espera su primer cuadro. */
+function segundosDesde(x: { inicio: number | null }, ahora: number): number {
+  return x.inicio === null ? 0 : (ahora - x.inicio) / 1000;
 }
 
 interface Gesto {
@@ -205,8 +246,8 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
   let giroPlanta = 0;
   let enFoco = false;
 
-  /** slot → instante (ms) en que empieza su caída. */
-  const entradas = new Map<SlotEquipo, number>();
+  /** slot → cuándo empieza su caída (ver `Entrada`). */
+  const entradas = new Map<SlotEquipo, Entrada>();
   const salidas: Salida[] = [];
   let textoAngulo: string | null = null;
 
@@ -291,8 +332,19 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
 
   let programado = false;
   let sucio = true;
+  /** La marca del cuadro anterior, sólo si ese cuadro pidió el siguiente (algo
+   * se anima); 0 si no. */
   let ultimo = 0;
   const proyeccion = new THREE.Vector3();
+
+  /** Fluidez (ADR-023): cuántos cuadros más no se informan. El intervalo que
+   * contiene una reconstrucción y el que contiene el primer dibujo después
+   * (compila los sombreadores) no miden lo que cuesta animar. */
+  const CUADROS_SIN_CONTAR = 2;
+  let sinContar = CUADROS_SIN_CONTAR;
+  function noContarProximos(): void {
+    sinContar = CUADROS_SIN_CONTAR;
+  }
 
   function camaraActiva(): THREE.Camera {
     return modo === 'planta' ? camaras.ortografica : camaras.perspectiva;
@@ -394,6 +446,8 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
   function cuadro(ahora: number): void {
     programado = false;
     if (disposed) return;
+    if (sinContar > 0) sinContar--;
+    else if (ultimo && cb.onIntervaloCuadro) cb.onIntervaloCuadro(ahora - ultimo);
     const dt = ultimo ? Math.min(0.05, (ahora - ultimo) / 1000) : 1 / 60;
     ultimo = ahora;
     let sigue = false;
@@ -406,15 +460,15 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
         if (!calma) sigue = true;
       }
     }
-    for (const [slot, inicio] of entradas) {
+    for (const [slot, en] of entradas) {
       sucio = true;
-      if (aplicarEntrada(slot, (ahora - inicio) / 1000)) entradas.delete(slot);
+      if (aplicarEntrada(slot, segundosDesde(en, ahora))) entradas.delete(slot);
       else sigue = true;
     }
     for (let i = salidas.length - 1; i >= 0; i--) {
       const s = salidas[i]!;
       sucio = true;
-      if (aplicarSalida(s, (ahora - s.inicio) / 1000)) {
+      if (aplicarSalida(s, segundosDesde(s, ahora))) {
         mundo.remove(s.objeto);
         liberarObjeto(s.objeto);
         salidas.splice(i, 1);
@@ -424,6 +478,11 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
       sucio = false;
       dibujar();
     }
+    // Lo que recién entra o sale empieza a contar ahora, con su primer cuadro
+    // ya dibujado (ver `Entrada`).
+    const dibujado = performance.now();
+    for (const en of entradas.values()) if (en.inicio === null) en.inicio = dibujado + en.desfaseMs;
+    for (const s of salidas) if (s.inicio === null) s.inicio = dibujado;
     if (sigue) programar();
     else ultimo = 0;
   }
@@ -489,7 +548,9 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
   }
 
   function aplicarSalida(s: Salida, t: number): boolean {
-    const u = Math.min(1, t / DUR_SALIDA_S);
+    // La marca del cuadro (`requestAnimationFrame`) puede quedar unos ms antes
+    // del `inicio` tomado al terminar de dibujar el anterior: nunca negativo.
+    const u = acotar(t / DUR_SALIDA_S, 0, 1);
     s.objeto.position.y = s.y0 + SUBIDA_SALIDA_M * u;
     for (const m of s.materiales) m.opacity = (m.userData.opacidadSalida as number) * (1 - u);
     return u >= 1;
@@ -704,7 +765,7 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
       return;
     }
     goal.a = orb.a = orb.a - dx * 0.007;
-    goal.e = orb.e = acotar(orb.e + dy * 0.006, 0.12, 1.45);
+    goal.e = orb.e = acotar(orb.e + dy * 0.006, ALTURA_MIN_RAD, ALTURA_MAX_RAD);
     marcarSucio();
   }
 
@@ -748,6 +809,27 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
   function onContextMenu(ev: Event): void {
     ev.preventDefault();
   }
+  /** Con el foco en la vista (`tabindex="0"` en sala3d.html): en 3D las
+   * flechas giran la vista como arrastrar el fondo, y con Mayús la desplazan;
+   * en planta la desplazan; + y − acercan y alejan. Ctrl, Alt y Cmd quedan
+   * para el navegador. La cámara llega deslizándose; con «reducir
+   * movimiento», de un paso (`cuadro`). */
+  function onKeyDown(ev: KeyboardEvent): void {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const acercar = ev.key === '+' || ev.key === '=' ? 1 : ev.key === '-' || ev.key === '_' ? -1 : 0;
+    const flecha = FLECHAS[ev.key];
+    if (!acercar && !flecha) return;
+    ev.preventDefault();
+    cb.onInteraccion();
+    if (acercar) goal.r = acotar(acercar > 0 ? goal.r * PASO_ACERCAR : goal.r / PASO_ACERCAR, RADIO_MIN, RADIO_MAX);
+    else if (flecha && (modo === 'planta' || ev.shiftKey)) desplazar(-flecha.x * PASO_DESPLAZAR_PX, -flecha.y * PASO_DESPLAZAR_PX);
+    else if (flecha) {
+      goal.a -= flecha.x * PASO_GIRO_RAD;
+      goal.e = acotar(goal.e - flecha.y * PASO_ALTURA_RAD, ALTURA_MIN_RAD, ALTURA_MAX_RAD);
+    }
+    marcarSucio();
+  }
+  el.canvas.addEventListener('keydown', onKeyDown);
   el.canvas.addEventListener('pointerdown', onDown);
   el.canvas.addEventListener('pointermove', onMove);
   el.canvas.addEventListener('pointerup', onPointerUp);
@@ -762,6 +844,7 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     const ancho = Math.max(1, el.vista.clientWidth);
     const alto = Math.max(1, el.vista.clientHeight);
     renderer.setSize(ancho, alto, false);
+    noContarProximos();
     camaras.perspectiva.aspect = ancho / alto;
     camaras.perspectiva.updateProjectionMatrix();
     if (!enFoco) {
@@ -776,6 +859,8 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
   const observador = new ResizeObserver(redimensionar);
   observador.observe(el.vista);
   redimensionar();
+  // Con la pestaña oculta no hay cuadros: el primero al volver no mide nada.
+  document.addEventListener('visibilitychange', noContarProximos);
 
   // ---- interfaz pública ----
 
@@ -793,7 +878,6 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
   }
 
   function actualizar(v: DisposicionVisualSala3d, extras: ExtrasEscena, cambio?: CambioEquipos): void {
-    const ahora = performance.now();
     const animar = !!cambio && !reducido();
     if (cambio && animar) {
       for (const slot of cambio.salen) {
@@ -801,7 +885,7 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
         const o = escena.extraerContenido(slot);
         if (o) {
           mundo.add(o);
-          salidas.push({ objeto: o, inicio: ahora, y0: o.position.y, materiales: prepararSalida(o) });
+          salidas.push({ objeto: o, inicio: null, y0: o.position.y, materiales: prepararSalida(o) });
         }
       }
     }
@@ -809,6 +893,7 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     escena.dispose();
     escena = construirEscenaSala3d(v, extras);
     mundo.add(escena.grupo);
+    noContarProximos();
     vActual = v;
     if (!limitesIguales(limites, v.limites)) {
       limites = v.limites;
@@ -819,13 +904,15 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
       for (const slot of cambio.entran) {
         // El segundo de un par (parlantes o subwoofers) cae un poco después.
         const segundo = (slot === 'parlanteDer' && cambio.entran.includes('parlanteIzq')) || (slot === 'sub2' && cambio.entran.includes('sub1'));
-        entradas.set(slot, ahora + (segundo ? DESFASE_PARLANTES_S : 0) * 1000);
+        // Empieza a contar cuando se dibuje su primer cuadro (`cuadro`).
+        entradas.set(slot, { inicio: null, desfaseMs: segundo ? DESFASE_PARLANTES_S * 1000 : 0 });
       }
       if (cambio.enfocar) enfocar(cambio.enfocar);
     }
     // La escena nueva sale en reposo: lo que sigue cayendo vuelve a su punto
     // antes del próximo cuadro.
-    for (const [slot, inicio] of entradas) aplicarEntrada(slot, (ahora - inicio) / 1000);
+    const ahora = performance.now();
+    for (const [slot, en] of entradas) aplicarEntrada(slot, segundosDesde(en, ahora));
     marcarSucio();
   }
 
@@ -833,7 +920,7 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     vActual = v;
     escena.moverEquipos(v, extras);
     const ahora = performance.now();
-    for (const [slot, inicio] of entradas) aplicarEntrada(slot, (ahora - inicio) / 1000);
+    for (const [slot, en] of entradas) aplicarEntrada(slot, segundosDesde(en, ahora));
     marcarSucio();
   }
 
@@ -883,6 +970,8 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
   function dispose(): void {
     disposed = true;
     observador.disconnect();
+    document.removeEventListener('visibilitychange', noContarProximos);
+    el.canvas.removeEventListener('keydown', onKeyDown);
     el.canvas.removeEventListener('pointerdown', onDown);
     el.canvas.removeEventListener('pointermove', onMove);
     el.canvas.removeEventListener('pointerup', onPointerUp);
@@ -912,6 +1001,12 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     terminarAnimaciones,
     ponerEtiquetaAngulo(texto: string | null): void {
       textoAngulo = texto;
+      marcarSucio();
+    },
+    ponerSombras(encendidas: boolean): void {
+      if (!luces.ponerSombras(encendidas)) return;
+      // El próximo dibujo vuelve a compilar los materiales.
+      noContarProximos();
       marcarSucio();
     },
     dispose,

@@ -22,7 +22,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { DisposicionVisualSala3d, EstadoReflexion, LimitesSala, LineaReflexion, PiezaMuro, Punto3, TamanoSubwoofer } from './geometriaSala3d.ts';
-import { ANCLA_RACK_SEPARACION_M, colorMapaGraves } from './geometriaSala3d.ts';
+import { ANCLA_RACK_SEPARACION_M, colorMapaGraves, puntoEtiquetaAngulo } from './geometriaSala3d.ts';
 import { PARLANTE_ATRIL, PARLANTE_COLUMNA, BASE_ATRIL, ZOCALO_COLUMNA, ALTO_ATRIL_M, RACK, SOFA, SILLON, MESA_LADO_M, FONDO_SILLA_M, LADO_SUBWOOFER_M, FONDO_LIBRERO_M } from './tamanos.ts';
 import { giroAsiento } from './huellas.ts';
 import type { MaterialMuro, MaterialPiso } from '../../../../packages/engine/src/reverberacion.ts';
@@ -1127,7 +1127,10 @@ export function construirEscenaSala3d(v: DisposicionVisualSala3d, extras: Extras
       l.computeLineDistances();
       lineas.add(sinToque(l));
     }
-    etiquetas.angulo.set((izq.x + der.x + 2 * asientoP.x) / 4, y, (izq.y + der.y + 2 * asientoP.y) / 4);
+    // En el piso, dentro del triángulo: a la altura de escucha tapaba el atril
+    // del parlante izquierdo (`puntoEtiquetaAngulo`).
+    const pe = puntoEtiquetaAngulo(izq, der, asientoP);
+    etiquetas.angulo.set(pe.x, pe.z, pe.y);
 
     // Cables por el piso, del rack a cada parlante, con el color del resultado.
     if (vv.amplificador.presente) {
@@ -1324,6 +1327,12 @@ export function crearCamaras(): CamarasSala3d {
 
 export interface Iluminacion {
   ajustar(limites: LimitesSala): void;
+  /** Las sombras suaves de la luz principal (ADR-023). Apagadas, no se dibuja
+   * el mapa de sombras y se libera; los materiales se vuelven a compilar sin
+   * él (three lo nota por el cambio de `castShadow`). Las sombras de contacto
+   * bajo cada objeto (`sombra` de cada equipo) son otra cosa y no cambian.
+   * `true` si cambió algo. */
+  ponerSombras(encendidas: boolean): boolean;
   dispose(): void;
 }
 
@@ -1365,6 +1374,16 @@ export function crearIluminacion(escena: THREE.Scene, renderer: THREE.WebGLRende
       principal.shadow.camera.updateProjectionMatrix();
       relleno.position.set(cx + lado, limites.altoM + 1.5, cz + lado * 1.4);
       relleno.target.position.set(cx, 0, cz);
+    },
+    ponerSombras(encendidas: boolean): boolean {
+      if (principal.castShadow === encendidas) return false;
+      principal.castShadow = encendidas;
+      renderer.shadowMap.enabled = encendidas;
+      if (!encendidas) {
+        principal.shadow.map?.dispose();
+        principal.shadow.map = null;
+      }
+      return true;
     },
     dispose(): void {
       principal.shadow.map?.dispose();

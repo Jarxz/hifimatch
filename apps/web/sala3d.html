@@ -16,13 +16,13 @@
 <body>
 <div id="app">
   <main id="vista" aria-label="Tu sala en 3D" data-i18n-aria="sala3d.vistaAria">
-    <canvas id="sala3d-canvas"></canvas>
+    <canvas id="sala3d-canvas" tabindex="0" role="img" aria-label="Vista 3D de la sala. Con el foco aquí, las flechas giran la vista; con Mayús, la desplazan; + y − acercan o alejan. Todo lo que muestra está también en el panel."></canvas>
     <div id="etiqueta-angulo" class="etiqueta" aria-hidden="true" hidden></div>
     <div id="etiquetas-cotas" aria-hidden="true"></div>
     <header id="top">
       <div class="marca">
         <a class="marca-nombre" href="./"><span>THE</span> HIFI MATCH</a>
-        <p data-i18n="sala3d.marcaSub">Tu sala en 3D</p>
+        <h1 data-i18n="sala3d.marcaSub">Tu sala en 3D</h1>
       </div>
       <div id="tb">
         <button type="button" id="btn-libre" aria-pressed="false" data-i18n="sala3d.botonLibre">Mover libre</button>
@@ -34,24 +34,46 @@
       <button type="button" id="btn-medidas" aria-pressed="false" data-i18n="sala3d.botonMedidas">Medidas</button>
       <button type="button" id="btn-centrar" data-i18n="sala3d.botonCentrar">Centrar</button>
     </div>
-    <div id="frase" role="status" aria-live="polite">
+    <div id="frase">
       <b id="frase-titulo" data-i18n="sala3d.cargando">Cargando tu sala…</b>
       <small id="frase-sub"></small>
     </div>
+    <p id="frase-anuncio" class="oculto" role="status"></p>
     <div id="sin-webgl" hidden>
       <p data-i18n="sala3d.sinWebgl">Este navegador no pudo abrir la vista 3D. Prueba con Chrome o Safari actualizados, o usa la vista simple.</p>
-      <a href="./" data-i18n="sala3d.vistaSimple">Vista simple</a>
+      <a href="./#vista-simple" data-i18n="sala3d.vistaSimple">Vista simple</a>
     </div>
+    <div id="aviso-fluidez" hidden>
+      <p data-i18n="sala3d.fluidezAviso">La sala 3D va lenta en este equipo, aun con las sombras apagadas. La vista simple calcula lo mismo, con formularios.</p>
+      <div class="aviso-acciones">
+        <a href="./#vista-simple" data-i18n="sala3d.vistaSimple">Vista simple</a>
+        <button type="button" id="btn-seguir-3d" data-i18n="sala3d.fluidezSeguir">Seguir en 3D</button>
+      </div>
+    </div>
+    <p id="fluidez-anuncio" class="oculto" role="status"></p>
   </main>
   <section id="panel" aria-label="Arma tu sistema" data-i18n-aria="sala3d.panelAria">
     <nav id="chips" aria-label="Partes del sistema" data-i18n-aria="sala3d.seccionesAria"></nav>
     <div id="cuerpo"></div>
+    <p id="res-estado" class="oculto" role="status"></p>
     <footer id="pie">
-      <a href="./" id="vista-simple" data-i18n="sala3d.vistaSimple">Vista simple</a>
-      <button type="button" id="otro-idioma" lang="en" data-i18n="sala3d.otroIdioma">English</button>
+      <div class="pie-grupo">
+        <button type="button" id="btn-guardar-sistema" data-i18n="sala3d.botonGuardar">Guardar</button>
+        <a href="./#sistemas" id="ir-sistemas" data-i18n="sala3d.misSistemas">Mis sistemas</a>
+      </div>
+      <div class="pie-grupo">
+        <a href="./#vista-simple" id="vista-simple" data-i18n="sala3d.vistaSimple">Vista simple</a>
+        <button type="button" id="otro-idioma" lang="en" data-i18n="sala3d.otroIdioma">English</button>
+      </div>
     </footer>
   </section>
 </div>
+<dialog id="dlg-sistema" aria-labelledby="dlg-sistema-titulo">
+  <div class="dlg-caja">
+    <h2 id="dlg-sistema-titulo"></h2>
+    <div id="dlg-sistema-cuerpo"></div>
+  </div>
+</dialog>
 <script type="module" src="./src/sala3d/entrada.ts"></script>
 </body>
 </html>

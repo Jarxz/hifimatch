@@ -26,6 +26,9 @@ const TIPOS = {
 };
 
 export const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Lo más que se espera la respuesta de una orden a Chrome (ninguna prueba espera tanto a propósito);
+ * `CDP_LIMITE_MS` lo acorta para probar el límite. */
+const LIMITE_ORDEN_MS = Number(process.env.CDP_LIMITE_MS) || 120000;
 
 /** Servidor estático sobre una carpeta (el build de producción), sin HMR: así el
  * bfcache de Chrome se comporta como en el sitio real. */
@@ -92,10 +95,22 @@ export async function lanzar({ puerto, ancho = 1440, alto = 900, carpetaSalida }
     }
   });
   let seq = 0;
+  /** Sin respuesta de Chrome en `LIMITE_ORDEN_MS`, falla con el nombre de la orden: sin el límite,
+   * una respuesta que no llegó (un clic, 2026-12-28) dejó la prueba esperando para siempre. */
   const send = (method, params = {}) =>
     new Promise((ok, ko) => {
       const id = ++seq;
-      pendientes.set(id, { ok, ko });
+      const reloj = setTimeout(() => {
+        if (!pendientes.has(id)) return;
+        pendientes.delete(id);
+        const e = new Error(`Chrome no respondió en ${LIMITE_ORDEN_MS / 1000} s: ${method}`);
+        e.sinRespuesta = true;
+        ko(e);
+      }, LIMITE_ORDEN_MS);
+      pendientes.set(id, {
+        ok: (v) => (clearTimeout(reloj), ok(v)),
+        ko: (e) => (clearTimeout(reloj), ko(e)),
+      });
       ws.send(JSON.stringify({ id, method, params }));
     });
 
@@ -103,6 +118,13 @@ export async function lanzar({ puerto, ancho = 1440, alto = 900, carpetaSalida }
   await send('Page.enable');
   await send('Log.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: ancho, height: alto, deviceScaleFactor: 1, mobile: false });
+  // La sala 3D apaga las sombras y ofrece la vista simple si dibuja lento (ADR-023); este Chrome
+  // sin tarjeta gráfica tarda unos 100 ms por cuadro a 1440 px: sin fijarla, cambiaría lo que se
+  // prueba (y el aviso taparía la sala). `permitirFluidez()` la suelta desde la página siguiente.
+  const { identifier: fluidezFija } = await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__cadenaFluidezFija = true;' });
+  async function permitirFluidez() {
+    await send('Page.removeScriptToEvaluateOnNewDocument', { identifier: fluidezFija });
+  }
 
   async function evaluar(expression) {
     const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -116,6 +138,7 @@ export async function lanzar({ puerto, ancho = 1440, alto = 900, carpetaSalida }
       try {
         return await evaluar(expression);
       } catch (e) {
+        if (e.sinRespuesta) throw e; // reintentar sólo sirve mientras se navega
         ultimo = e;
         await esperar(150);
       }
@@ -185,7 +208,7 @@ export async function lanzar({ puerto, ancho = 1440, alto = 900, carpetaSalida }
     } catch {}
     proc.kill();
   }
-  return { send, evaluar, evaluarSeguro, esperarHasta, navegar, centroDe, clic, arrastrar, captura, viewport, cerrar, consola, eventos, userDataDir, ws };
+  return { send, evaluar, evaluarSeguro, esperarHasta, navegar, centroDe, clic, arrastrar, captura, viewport, cerrar, permitirFluidez, consola, eventos, userDataDir, ws };
 }
 
 /** Agrupa celdas contiguas (4-vecindad) en blobs. */

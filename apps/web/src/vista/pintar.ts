@@ -433,7 +433,10 @@ export function pintarDatosYFuentes(grupos: GrupoDatosFuentes[], idioma: Idioma)
 
 /** "Mis sistemas": una tarjeta por sistema guardado. Todo con textContent (el
  * nombre lo escribe el usuario). Sin sistemas se muestra el estado vacío. */
-export function pintarSistemas(tarjetas: TarjetaSistema[], idioma: Idioma): void {
+/** `con3d`: «Abrir» lleva a la sala 3D y se ofrece aparte la vista simple
+ * (ADR-019); sin ella (página abierta como archivo), «Abrir» ya es la vista
+ * simple y el segundo botón sobra. */
+export function pintarSistemas(tarjetas: TarjetaSistema[], idioma: Idioma, con3d: boolean): void {
   const t = textosDe(idioma).sistemas;
   const lista = el('sis-lista');
   lista.replaceChildren();
@@ -463,12 +466,21 @@ export function pintarSistemas(tarjetas: TarjetaSistema[], idioma: Idioma): void
     abrir.className = 'pc-enlace';
     abrir.dataset.sisAbrir = s.id;
     abrir.textContent = t.abrir;
+    acciones.append(abrir);
+    if (con3d) {
+      const simple = document.createElement('button');
+      simple.type = 'button';
+      simple.className = 'pc-enlace';
+      simple.dataset.sisSimple = s.id;
+      simple.textContent = t.abrirSimple;
+      acciones.append(simple);
+    }
     const eliminar = document.createElement('button');
     eliminar.type = 'button';
     eliminar.className = 'pc-enlace pc-quitar';
     eliminar.dataset.sisEliminar = s.id;
     eliminar.textContent = t.eliminar;
-    acciones.append(abrir, eliminar);
+    acciones.append(eliminar);
     art.append(fecha, nombre, datos, acciones);
     lista.append(art);
   }
