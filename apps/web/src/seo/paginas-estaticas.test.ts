@@ -323,12 +323,14 @@ test('public/robots.txt: permite todo y declara el sitemap', () => {
   assert.match(txt, /^Sitemap: https:\/\/www\.thehifimatch\.com\/sitemap\.xml$/m);
 });
 
-test('public/sitemap.xml: XML bien formado con las 9 URLs reales del sitio (incluye las versiones /en/)', () => {
+test('public/sitemap.xml: XML bien formado con las 10 URLs reales del sitio (incluye las versiones /en/ y la sala 3D)', () => {
   const xml = leer(join('public', 'sitemap.xml'));
   assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   assert.deepEqual(locs, [
     'https://www.thehifimatch.com/',
+    // El configurador en 3D (ADR-020): bilingüe en la misma dirección, sin alternate.
+    'https://www.thehifimatch.com/sala3d.html',
     'https://www.thehifimatch.com/about.html',
     'https://www.thehifimatch.com/en/about.html',
     'https://www.thehifimatch.com/contact.html',

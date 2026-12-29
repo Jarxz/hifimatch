@@ -207,13 +207,15 @@ export const es = {
     proofBusquedaOnlineDetalle: 'y por búsqueda online',
     proofAr: 'Simulación con AR',
     proofArDetalle: 'Realidad aumentada de reflexiones en tu sala',
-    // Popup pequeño de "nuevas funciones" en la portada — anuncia las 2
-    // piezas más recientes (búsqueda online de equipos, simulación AR de
-    // reflexiones), las mismas 2 ya declaradas en las cifras de "proof"
-    // de arriba. Se cierra con un click en la "×" y no vuelve a aparecer
-    // (localStorage, misma discreción que cualquier otra conveniencia de
-    // UI del sitio — nunca un dato que el motor necesite).
+    // Popup pequeño de "nuevas funciones" en la portada — anuncia las 3
+    // piezas más recientes: la sala en 3D (diciembre de 2026), la búsqueda
+    // online de equipos y la simulación AR de reflexiones. Se cierra con un
+    // click en la "×" y no vuelve a aparecer hasta que traiga algo nuevo
+    // (`VERSION_NOVEDADES` en main.ts; localStorage, misma discreción que
+    // cualquier otra conveniencia de UI del sitio — nunca un dato que el
+    // motor necesite).
     novedadesTitulo: 'Nuevas funciones',
+    novedadesSala3d: 'Tu sala en 3D',
     novedadesBusqueda: 'Búsqueda online de equipos',
     novedadesAr: 'Simulación con AR de reflexiones',
     novedadesCerrarAria: 'Cerrar',

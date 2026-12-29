@@ -1959,6 +1959,10 @@ function repintarMatchDelMes(): void {
 }
 
 const CLAVE_NOVEDADES_CERRADO = 'cadena.novedadesCerrado';
+/** Cambia cuando la caja de novedades trae algo nuevo: quien la cerró antes
+ * (con otra versión guardada, o el '1' de antes de 2026-12) la ve una vez
+ * más. 2026-12: la sala en 3D. */
+const VERSION_NOVEDADES = '2026-12';
 
 /** localStorage puede tirar (Safari sobre file://, modo privado en algunos
  * navegadores) — mismo try/catch que ya usa idioma.ts para
@@ -1966,7 +1970,7 @@ const CLAVE_NOVEDADES_CERRADO = 'cadena.novedadesCerrado';
  * vuelve a aparecer en la próxima carga, nunca rompe el arranque. */
 function novedadesYaCerradas(): boolean {
   try {
-    return localStorage.getItem(CLAVE_NOVEDADES_CERRADO) === '1';
+    return localStorage.getItem(CLAVE_NOVEDADES_CERRADO) === VERSION_NOVEDADES;
   } catch {
     return false;
   }
@@ -1974,15 +1978,15 @@ function novedadesYaCerradas(): boolean {
 
 function marcarNovedadesCerradas(): void {
   try {
-    localStorage.setItem(CLAVE_NOVEDADES_CERRADO, '1');
+    localStorage.setItem(CLAVE_NOVEDADES_CERRADO, VERSION_NOVEDADES);
   } catch {
     // no persiste, pero no debe romper nada.
   }
 }
 
 /** Popup pequeño de "nuevas funciones" en la portada (splash.novedades*) —
- * aparece una vez, se cierra con la "×" y no vuelve a molestar en cargas
- * futuras del mismo navegador. */
+ * aparece hasta que se cierra con la "×" y no vuelve a molestar en cargas
+ * futuras del mismo navegador, salvo que cambie `VERSION_NOVEDADES`. */
 function iniciarNovedadesPopup(): void {
   const popup = document.getElementById('novedades-popup');
   const cerrar = document.getElementById('novedades-cerrar');

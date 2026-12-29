@@ -137,6 +137,7 @@ export const en: Textos = {
     proofAr: 'AR simulation',
     proofArDetalle: 'Augmented-reality reflections in your own room',
     novedadesTitulo: 'New features',
+    novedadesSala3d: 'Your room in 3D',
     novedadesBusqueda: 'Online equipment search',
     novedadesAr: 'AR reflection simulation',
     novedadesCerrarAria: 'Close',

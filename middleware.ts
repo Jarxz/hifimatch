@@ -34,11 +34,12 @@ export const HOMEPAGE_MARKDOWN = `# The Hifi Match
 
 > Motor de compatibilidad hi-fi: evalúa si un sistema de audio (parlantes, amplificador, streamer, DAC) es compatible entre sí y qué entrega en una sala real, con reglas físicas verificables — sin juicios de gusto ni predicciones de sinergia sonora.
 
-The Hifi Match es una herramienta web gratuita, sin registro, que corre enteramente en el navegador: evalúa margen de potencia, carga e impedancia, puente de impedancias y recorrido de volumen de fuentes digitales, modos de sala y tiempo de reverberación (RT60). Cada regla declara su fórmula, su umbral y la fuente del dato; un dato faltante nunca se muestra como aprobado.
+The Hifi Match es una herramienta web gratuita, sin registro, que corre enteramente en el navegador: evalúa margen de potencia, carga e impedancia, puente de impedancias y recorrido de volumen de fuentes digitales, modos de sala y tiempo de reverberación (RT60). Cada regla declara su fórmula, su umbral y la fuente del dato; un dato faltante nunca se muestra como aprobado. Se configura sobre una maqueta 3D de la sala, con el resultado al instante.
 
 ## Enlaces
 
 - [Analizar un sistema](https://www.thehifimatch.com/)
+- [Tu sala en 3D](https://www.thehifimatch.com/sala3d.html)
 - [Acerca de](https://www.thehifimatch.com/about.html)
 - [Contacto](https://www.thehifimatch.com/contact.html)
 - [Mapa del sitio](https://www.thehifimatch.com/sitemap.xml)
