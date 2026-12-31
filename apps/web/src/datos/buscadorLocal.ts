@@ -57,6 +57,11 @@ function normalizarTexto(s: string): string {
     .trim();
 }
 
+/** Sólo letras y números: «LA-34 Plus» y «la34plus» son lo mismo. */
+function compacto(s: string): string {
+  return normalizarTexto(s).replace(/[^a-z0-9]/g, '');
+}
+
 function catalogoDe(categoria: CategoriaLocal): readonly EquipoCatalogo[] {
   if (categoria === 'spk') return CATALOGO.parlantes;
   if (categoria === 'amp') return CATALOGO.amplificadores;
@@ -131,10 +136,36 @@ export function buscarLocal(categoria: CategoriaLocal, marca: string, modelo: st
   const mo = modelo.trim();
   if (m === '' && mo === '') return [...catalogoDe(categoria)];
 
-  const consulta = normalizarTexto(`${m} ${mo}`.trim());
+  const texto = `${m} ${mo}`.trim();
+  const consulta = normalizarTexto(texto);
   if (consulta === '') return [];
-  return indiceDe(categoria)
-    .search(consulta, { limit: RESULTADOS_MAX })
-    .filter((r) => (r.score ?? 1) <= UMBRAL_ACEPTACION) // ver UMBRAL_ACEPTACION: Fuse no rechaza esto solo
-    .map((r) => r.item);
+  const indice = indiceDe(categoria);
+  const aceptados = (busqueda: string): EquipoCatalogo[] =>
+    indice
+      .search(busqueda)
+      .filter((r) => (r.score ?? 1) <= UMBRAL_ACEPTACION) // ver UMBRAL_ACEPTACION: Fuse no rechaza esto solo
+      .map((r) => r.item);
+
+  // «ProAc DB3» no se parece lo bastante a «ProAc Response DB3» entero (la
+  // serie del medio estorba), y así se escribe el modelo de muchas marcas.
+  // Con una marca reconocida al principio, el resto se busca también sólo
+  // entre los modelos de esa marca, y eso va primero en la lista: antes los
+  // que lo contienen tal cual, sin contar guiones ni espacios («LA34» en
+  // «LA-34 Plus», que Fuse.js puntúa por debajo del corte), y después los
+  // parecidos.
+  const { marca: marcaReconocida, modelo: resto } = separarMarcaModelo(texto, categoria);
+  const deLaMarca: EquipoCatalogo[] = [];
+  if (marcaReconocida !== '' && resto !== '') {
+    const restoCompacto = compacto(resto);
+    if (restoCompacto !== '') {
+      deLaMarca.push(...catalogoDe(categoria).filter((e) => e.marca === marcaReconocida && compacto(e.nombre).includes(restoCompacto)));
+    }
+    deLaMarca.push(...aceptados(normalizarTexto(resto)).filter((e) => e.marca === marcaReconocida));
+  }
+
+  const resultados: EquipoCatalogo[] = [];
+  for (const e of [...deLaMarca, ...aceptados(consulta)]) {
+    if (!resultados.some((r) => r.id === e.id)) resultados.push(e);
+  }
+  return resultados.slice(0, RESULTADOS_MAX);
 }

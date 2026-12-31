@@ -66,6 +66,25 @@ test('catálogo: la forma de cada parlante coincide con su tipo curado, en los d
   }
 });
 
+/**
+ * Igual que los parlantes: la forma de un amplificador sale de su `tipo`
+ * curado. «A válvulas» / «tube integrated» → tubos (la sala 3D dibuja el
+ * chasis con transformadores y tubos encendidos). Un híbrido con previo a
+ * válvulas y salida de estado sólido NO: sus tubos pueden ir adentro, y eso
+ * sería suponer cómo se ve. Sin `forma`, la sala 3D dibuja estado sólido.
+ */
+test('catálogo: la forma de cada amplificador coincide con su tipo curado (tubos sólo si es a válvulas, no híbrido)', () => {
+  for (const a of CATALOGO.amplificadores) {
+    const aValvulas = /\btubes?\b/i.test(a.tipo.en) && !/hybrid|preamp stage/i.test(a.tipo.en);
+    assert.equal(a.forma, aValvulas ? 'tubos' : undefined, `${a.id}: tipo «${a.tipo.en}»`);
+    if (aValvulas) assert.match(a.tipo.es, /válvulas/i, `${a.id}: el tipo en español no dice válvulas`);
+  }
+  // Hoy, tres a válvulas: Cayin (push-pull con EL34), Line Magnetic (SET con
+  // 845) y el arquetipo valvular.
+  const conTubos = CATALOGO.amplificadores.filter((a) => a.forma === 'tubos').map((a) => a.id).sort();
+  assert.deepEqual(conTubos, ['cayin-la34-plus', 'generico-ampli-valvular-alta-zout', 'line-magnetic-lm-518ia']);
+});
+
 test('catálogo: hay parlantes de las dos formas y unos pocos sin dato (la persona elige)', () => {
   const conteo = { atril: 0, columna: 0, sinDato: 0 };
   for (const p of CATALOGO.parlantes) conteo[p.forma ?? 'sinDato'] += 1;

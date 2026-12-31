@@ -33,6 +33,12 @@ test('Klipsch: calificador "anecoica" en el chip de sensibilidad; potenciaRecMin
   assert.deepEqual(chipsParlante(parlante('klipsch-rp600m-ii'), 'es'), ['8 Ω', '86 dB anecoica, sin convención', '100 W', '44 Hz–25 kHz']);
 });
 
+test('sensibilidad con decimal: el chip la muestra como la publica la fuente (88,5 dB, nunca 89), igual que la tabla de datos', () => {
+  assert.equal(chipsParlante(parlante('proac-response-db3'), 'es')[1], '88,5 dB');
+  assert.equal(chipsParlante(parlante('proac-response-db3'), 'en')[1], '88.5 dB');
+  assert.equal(chipsParlante(parlante('proac-response-d2r'), 'es')[1], '85 dB medida');
+});
+
 test('Dynaudio: potenciaRecMaxW null → "≥70 W"', () => {
   const chips = chipsParlante(parlante('dynaudio-emit-20'), 'es');
   assert.ok(chips.includes('≥70 W'), chips.join(', '));

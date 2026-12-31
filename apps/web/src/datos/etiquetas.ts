@@ -45,7 +45,8 @@ function chipsCoreParlante(p: ParlanteCat, idioma: Idioma): string[] {
     p.sensibilidadConvencion === null ? t.catalogo.sinConvencion : null,
   ].filter((c): c is string => c !== null);
   const calificador = calificadores.length > 0 ? ` ${calificadores.join(', ')}` : '';
-  chips.push(`${num(p.sensibilidadDb.valor, 0, idioma)} dB${calificador}`);
+  // Con los decimales que trae el dato (88,5 dB): redondear a 89 cambiaría la cifra publicada.
+  chips.push(`${num(p.sensibilidadDb.valor, decimalesNaturales(p.sensibilidadDb.valor), idioma)} dB${calificador}`);
   if (p.impedanciaMinOhm !== null) {
     chips.push(`${t.catalogo.min} ${num(p.impedanciaMinOhm, decimalesNaturales(p.impedanciaMinOhm), idioma)} Ω`);
   }

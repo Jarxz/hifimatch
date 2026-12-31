@@ -51,14 +51,25 @@ export function normalizarConsulta(s: string): string {
 }
 
 /** Lo tipeado aparece entero dentro del nombre de algún resultado (marca y
- * modelo, normalizados). Distingue «el catálogo tiene lo que escribiste» de
- * «el catálogo tiene algo parecido»: «Yamaha A-S3200» no está dentro de
+ * modelo, normalizados), o empieza por su marca y el resto aparece dentro
+ * de su nombre («ProAc DB3» para «ProAc Response DB3»: se salta la serie
+ * del medio). Distingue «el catálogo tiene lo que escribiste» de «el
+ * catálogo tiene algo parecido»: «Yamaha A-S3200» no está dentro de
  * «Yamaha A-S1200», aunque Fuse.js lo sugiera. Es un criterio de la
  * pantalla, no del motor: no juzga ningún equipo. */
 export function hayCoincidenciaClara(texto: string, resultados: readonly { marca: string; nombre: string }[]): boolean {
   const consulta = normalizarConsulta(texto);
   if (consulta === '') return false;
-  return resultados.some((e) => normalizarConsulta(`${e.marca} ${e.nombre}`).includes(consulta));
+  return resultados.some((e) => {
+    if (normalizarConsulta(`${e.marca} ${e.nombre}`).includes(consulta)) return true;
+    const marca = normalizarConsulta(e.marca);
+    return (
+      marca !== '' &&
+      consulta.length > marca.length &&
+      consulta.startsWith(marca) &&
+      normalizarConsulta(e.nombre).includes(consulta.slice(marca.length))
+    );
+  });
 }
 
 /** El texto completo entra como una sola consulta, sin separar marca de

@@ -179,6 +179,15 @@ export async function lanzar({ puerto, ancho = 1440, alto = 900, carpetaSalida }
       c = c2;
     }
     if (!c) throw new Error('clic: no existe ' + selector);
+    // Y a que el clic llegue al elemento: durante una View Transition (`ir()`,
+    // vista/pantallas.ts) cae en <html>, y en este Chrome sin GPU la
+    // transición puede pasar de 400 ms. Si a los 2 s algo lo sigue tapando,
+    // hace clic igual (como antes).
+    for (let i = 0; i < 20; i++) {
+      const recibe = await evaluarSeguro(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); const e = document.elementFromPoint(${c.x}, ${c.y}); return !!el && !!e && (el === e || el.contains(e)); })()`);
+      if (recibe) break;
+      await esperar(100);
+    }
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: c.x, y: c.y });
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: c.x, y: c.y, button: 'left', clickCount: 1 });
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c.x, y: c.y, button: 'left', clickCount: 1 });

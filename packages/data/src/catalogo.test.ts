@@ -59,13 +59,63 @@ test('ids únicos en todo el catálogo', () => {
   }
 });
 
-test('conteo de equipos por categoría: 49 parlantes (46 reales + 3 genéricos) + 52 amplis (49 reales + 3 genéricos) + 34 streamers + 34 dacs + 3 cables = 172', () => {
-  assert.equal(CATALOGO.parlantes.length, 49);
+test('conteo de equipos por categoría: 63 parlantes (60 reales + 3 genéricos) + 52 amplis (49 reales + 3 genéricos) + 34 streamers + 34 dacs + 3 cables = 186', () => {
+  assert.equal(CATALOGO.parlantes.length, 63);
   assert.equal(CATALOGO.amplificadores.length, 52);
   assert.equal(CATALOGO.streamers.length, 34);
   assert.equal(CATALOGO.dacs.length, 34);
   assert.equal(CATALOGO.cables.length, 3);
-  assert.equal(TODOS_LOS_EQUIPOS.length, 172);
+  assert.equal(TODOS_LOS_EQUIPOS.length, 186);
+});
+
+/**
+ * ProAc (pedido del dueño, 2026-12-28): la línea actual completa, con las
+ * cifras del catálogo de ProAc v2026.2 (sensibilidad «linear for 1 Watt at
+ * 1 Metre», impedancia nominal y amplificadores recomendados), salvo el
+ * parlante de centro. Única medición independiente encontrada de un modelo
+ * actual: la estimación de Stereophile para la Response D2R (abril de 2020,
+ * 85 dB(B)/2,83 V/m contra 88,5 dB de fábrica): se usa la medición y la
+ * cifra de fábrica queda en la nota. ProAc no publica impedancia mínima ni
+ * SPL máximo: null, nunca estimados.
+ */
+const PROAC_CATALOGO_2026: Readonly<Record<string, readonly [number, '1W' | '2.83V', number, number, number, 'atril' | 'columna']>> = {
+  //                            sens.   convención  Ω nom.  W mín.  W máx.  forma
+  'proac-k1': [90, '1W', 8, 10, 150, 'atril'],
+  'proac-k10': [91.5, '1W', 4, 10, 500, 'columna'],
+  'proac-k3': [89, '1W', 4, 10, 250, 'columna'],
+  'proac-k6': [90, '1W', 4, 10, 250, 'columna'],
+  'proac-k6-signature': [90, '1W', 4, 10, 250, 'columna'],
+  'proac-response-d20': [88.5, '1W', 8, 20, 180, 'columna'],
+  'proac-response-d2r': [85, '2.83V', 8, 20, 150, 'atril'],
+  'proac-response-d30': [89, '1W', 8, 10, 200, 'columna'],
+  'proac-response-d48': [90, '1W', 4, 10, 250, 'columna'],
+  'proac-response-db1': [87.5, '1W', 8, 20, 100, 'atril'],
+  'proac-response-db3': [88.5, '1W', 8, 20, 100, 'atril'],
+  'proac-response-dt8': [90, '1W', 4, 20, 180, 'columna'],
+  'proac-studio-sm100': [88, '1W', 8, 30, 150, 'atril'],
+  'proac-tablette-10-signature': [86, '1W', 10, 5, 50, 'atril'],
+};
+
+test('ProAc: los 14 modelos con las cifras del catálogo 2026; la D2R con la medición de Stereophile y la cifra de fábrica en la nota', () => {
+  const proac = CATALOGO.parlantes.filter((p) => p.marca === 'ProAc');
+  assert.deepEqual(proac.map((p) => p.id).sort(), Object.keys(PROAC_CATALOGO_2026).sort());
+  for (const p of proac) {
+    const [sens, conv, nominal, wMin, wMax, forma] = PROAC_CATALOGO_2026[p.id]!;
+    assert.equal(p.sensibilidadDb.valor, sens, p.id);
+    assert.equal(p.sensibilidadConvencion, conv, p.id);
+    assert.equal(p.impedanciaNominalOhm, nominal, p.id);
+    assert.equal(p.potenciaRecMinW, wMin, p.id);
+    assert.equal(p.potenciaRecMaxW, wMax, p.id);
+    assert.equal(p.forma, forma, p.id);
+    assert.equal(p.sensibilidadDb.confianza, 'media', `${p.id}: sin confirmación independiente de la cifra de fábrica`);
+    assert.equal(p.impedanciaMinOhm, null, `${p.id}: ProAc no publica la impedancia mínima`);
+    assert.equal(p.maxSplDb, null, `${p.id}: ProAc no publica SPL máximo`);
+    assert.ok(p.fuentes.some((f) => f.includes('v2026.2')), `${p.id}: cita el catálogo 2026`);
+  }
+  const d2r = proac.find((p) => p.id === 'proac-response-d2r')!;
+  assert.match(d2r.sensibilidadDb.fuente.es, /Stereophile/);
+  assert.match(d2r.sensibilidadDb.nota!.es, /88,5/);
+  assert.match(d2r.sensibilidadDb.nota!.en, /88\.5/);
 });
 
 test('nombre no está vacío en ningún equipo (no se traduce, así que no pasa por el recorrido de Localizado)', () => {

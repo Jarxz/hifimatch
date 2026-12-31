@@ -61,6 +61,34 @@ test('coincidencia clara: sin importar mayúsculas, tildes ni espacios', () => {
   assert.equal(hayCoincidenciaClara('', kef), false);
 });
 
+test('coincidencia clara: la marca al principio y el resto dentro del nombre, saltando la serie del medio («ProAc DB3» → «ProAc Response DB3»)', () => {
+  const db3 = [{ marca: 'ProAc', nombre: 'ProAc Response DB3' }];
+  assert.equal(hayCoincidenciaClara('ProAc DB3', db3), true);
+  assert.equal(hayCoincidenciaClara('proac  db 3', db3), true);
+  assert.equal(hayCoincidenciaClara('ProAc D18', db3), false);
+  assert.equal(hayCoincidenciaClara('KEF DB3', db3), false);
+  // sigue distinguiendo un modelo parecido de la misma marca
+  assert.equal(hayCoincidenciaClara('Yamaha A-S3200', [{ marca: 'Yamaha', nombre: 'Yamaha A-S1200' }]), false);
+});
+
+test('«db3», «ProAc DB3» y «proac db3» encuentran la ProAc Response DB3, primera de la lista, sin buscar en internet (ejemplo de la especificación)', () => {
+  for (const texto of ['db3', 'DB3', 'ProAc DB3', 'proac db3', 'Response DB3', 'ProAc Response DB3']) {
+    const paso = pasoLocal('spk', texto);
+    assert.equal(paso.resultados[0]?.id, 'proac-response-db3', `${texto}: ${JSON.stringify(paso.resultados.map((e) => e.id))}`);
+    assert.equal(paso.buscarEnInternet, false, texto);
+  }
+});
+
+test('«cayin la34» encuentra la Cayin LA-34 Plus sin buscar en internet (el guion no cuenta)', () => {
+  const paso = pasoLocal('amp', 'cayin la34');
+  assert.equal(paso.resultados[0]?.id, 'cayin-la34-plus');
+  assert.equal(paso.buscarEnInternet, false);
+});
+
+test('un modelo de ProAc que no está en el catálogo sigue solo a internet (la Response D18, descontinuada)', () => {
+  assert.equal(pasoLocal('spk', 'ProAc D18').buscarEnInternet, true);
+});
+
 test('lo hallado en internet entra primero en la misma lista, sin repetirse', () => {
   const web = { id: 'web:amplificador:yamaha-a-s3200', nombre: 'Yamaha A-S3200' };
   const locales = [{ id: 'yamaha-a-s1200', nombre: 'Yamaha A-S1200' }, { id: 'web:amplificador:yamaha-a-s3200', nombre: 'Yamaha A-S3200' }];
@@ -68,12 +96,21 @@ test('lo hallado en internet entra primero en la misma lista, sin repetirse', ()
 });
 
 test('búsqueda web: marca no reconocida viaja vacía y el texto entero es el modelo', () => {
-  const prep = prepararBusquedaWeb('spk', ' ProAc DB3 ', 'https:');
+  const prep = prepararBusquedaWeb('spk', ' Harbeth P3ESR ', 'https:');
   assert.deepEqual(prep, {
     tipo: 'llamar',
     marca: '',
-    modelo: 'ProAc DB3',
-    cuerpo: { categoria: 'parlante', marca: '', modelo: 'ProAc DB3' },
+    modelo: 'Harbeth P3ESR',
+    cuerpo: { categoria: 'parlante', marca: '', modelo: 'Harbeth P3ESR' },
+  });
+});
+
+test('búsqueda web: una marca del catálogo viaja aparte («proac D18» → ProAc + D18)', () => {
+  assert.deepEqual(prepararBusquedaWeb('spk', 'proac D18', 'https:'), {
+    tipo: 'llamar',
+    marca: 'ProAc',
+    modelo: 'D18',
+    cuerpo: { categoria: 'parlante', marca: 'ProAc', modelo: 'D18' },
   });
 });
 

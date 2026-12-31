@@ -64,6 +64,25 @@ test('buscarLocal: marca + modelo juntos filtran más que sólo la marca', () =>
   assert.ok(marcaYModelo.some((eq) => eq.id === 'cambridge-cxa81'));
 });
 
+test('buscarLocal: marca reconocida + modelo sin la serie del medio — «ProAc DB3» encuentra la «ProAc Response DB3», primera de la lista', () => {
+  const casos = [
+    ['ProAc', 'DB3', 'proac-response-db3'],
+    ['proac', 'd48', 'proac-response-d48'],
+    ['ProAc', 'SM100', 'proac-studio-sm100'],
+    ['ProAc DT8', '', 'proac-response-dt8'],
+  ] as const;
+  for (const [marca, modelo, id] of casos) {
+    const r = buscarLocal('spk', marca, modelo);
+    assert.equal(r[0]?.id, id, `${marca} ${modelo}: ${JSON.stringify(r.map((e) => e.id))}`);
+  }
+});
+
+test('buscarLocal: sin importar guiones ni espacios dentro del modelo — «Cayin LA34» encuentra la «Cayin LA-34 Plus»', () => {
+  assert.equal(buscarLocal('amp', 'Cayin LA34', '')[0]?.id, 'cayin-la34-plus');
+  assert.equal(buscarLocal('amp', 'line magnetic lm518', '')[0]?.id, 'line-magnetic-lm-518ia');
+  assert.equal(buscarLocal('spk', 'proac d 48', '')[0]?.id, 'proac-response-d48');
+});
+
 test('buscarLocal: una consulta sin sentido devuelve vacío, nunca un resultado forzado', () => {
   const r = buscarLocal('spk', 'xxxxzzzzqqqqnoexiste', 'nadaquevercompletamente');
   assert.deepEqual(r, []);
