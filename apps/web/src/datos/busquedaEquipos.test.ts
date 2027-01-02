@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CATALOGO } from '../../../../packages/data/src/catalogo.ts';
+import { construirAmplificadorWeb, DF_ESTANDAR_ESTADO_SOLIDO } from '../../../../packages/buscador/src/buscador.ts';
 import {
   pasoLocal,
   hayCoincidenciaClara,
@@ -161,4 +162,15 @@ test('textoEstadoBusqueda: «no disponible» tiene su propio aviso, en los dos i
   assert.equal(textoEstadoBusqueda('no-disponible', 'es'), es.config.buscarEstadoNoDisponible);
   assert.equal(textoEstadoBusqueda('no-disponible', 'en'), en.config.buscarEstadoNoDisponible);
   assert.notEqual(textoEstadoBusqueda('no-disponible', 'es'), textoEstadoBusqueda('error', 'es'));
+});
+
+test('respuesta web: un amplificador valvular guardado antes de `forma` llega completo (tubos y DF del arquetipo valvular)', () => {
+  const nuevo = construirAmplificadorWeb('Line Magnetic', '211ia', { potencia8OhmW: 32, potencia4OhmW: null, cargaMinOhm: 4, sensEntradaMv: null, impedanciaEntradaOhm: null }, 'https://example.com');
+  const { forma: _forma, ...sinForma } = nuevo;
+  const r = interpretarRespuestaWeb({ ok: true, equipo: { ...sinForma, factorAmortiguamiento: DF_ESTANDAR_ESTADO_SOLIDO } });
+  assert.equal(r.tipo, 'encontrado');
+  if (r.tipo === 'encontrado') assert.deepEqual(r.equipo, nuevo);
+  // Un amplificador a medio armar (sin descripción) no rompe nada.
+  const parcial = interpretarRespuestaWeb({ ok: true, equipo: { id: 'web:amplificador:x-y', nombre: 'X Y' } });
+  assert.equal(parcial.tipo, 'encontrado');
 });

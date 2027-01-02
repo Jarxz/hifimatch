@@ -43,11 +43,13 @@ input {
   font: inherit;
   color: inherit;
 }
+/* Esquinas rectas en todo, como el resto del sitio (pedido del dueño,
+ * 2026-12-31): ningún radio salvo los puntos de estado. */
 button {
   cursor: pointer;
   background: none;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 0;
   min-height: 44px;
   padding: 0 14px;
 }
@@ -98,19 +100,22 @@ a {
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   background: #070808cc;
-  border-radius: 6px;
   padding: 1px 7px;
   pointer-events: none;
   white-space: nowrap;
 }
+/* La marca a la izquierda y los cinco botones en una sola fila a la derecha;
+ * si no caben juntos (teléfono, o escritorio angosto), la fila baja entera
+ * bajo la marca. */
 #top {
   position: absolute;
   inset: 0 0 auto;
-  padding: 12px 16px 34px;
+  padding: 12px 16px 26px;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: 18px 16px;
   pointer-events: none;
   background: linear-gradient(#0b0c0cd9, #0b0c0c00);
 }
@@ -138,31 +143,45 @@ a {
   font-weight: 400;
   color: var(--dim);
 }
-#tb {
+/* Dos grupos en la fila: Mover libre y Ejemplo; Planta, Medidas y Centrar. */
+#barra {
   display: flex;
-  gap: 8px;
+  gap: 10px;
+  margin-left: auto;
 }
-#top button,
-#tools button {
+#tb,
+#tools {
+  display: flex;
+  gap: 4px;
+}
+/* Más chicos a la vista (32 px de alto) con 44 px para el dedo: el `::after`
+ * suma 6 px arriba y abajo, y un toque ahí es un toque en el botón. La prueba
+ * de tamaños cuenta esa área (`verificar-accesibilidad-sala3d.mjs`). */
+#top button {
+  position: relative;
   pointer-events: auto;
+  min-height: 32px;
+  min-width: 44px;
+  padding: 0 9px;
   background: #0b0c0ccc;
-  font-size: 14px;
+  font-size: 12.5px;
+  line-height: 1;
   white-space: nowrap;
+}
+/* El toque llega a 44 px: 32 + 6 por arriba y 6 por abajo. La caja absoluta parte del borde
+   interior (dentro del borde de 1 px): -7px la deja 6 px fuera del botón y -1px lo cubre entero. */
+#top button::after {
+  content: '';
+  position: absolute;
+  inset: -7px -1px;
+}
+#top button:hover:not([aria-pressed='true']) {
+  border-color: var(--dim);
 }
 #btn-libre[aria-pressed='true'] {
   background: var(--tan);
   color: #120d06;
   border-color: var(--tan);
-}
-#tools {
-  position: absolute;
-  left: 16px;
-  top: 66px;
-  display: flex;
-  gap: 8px;
-}
-#tools button {
-  padding: 0 12px;
 }
 #frase {
   position: absolute;
@@ -244,7 +263,7 @@ a {
   gap: 12px;
   background: #0b0c0cf2;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 0;
   font-size: 14px;
   line-height: 1.4;
 }
@@ -262,7 +281,7 @@ a {
   min-height: 44px;
   padding: 0 14px;
   border: 1px solid var(--tan);
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--tan);
   color: #120d06;
   font-weight: 600;
@@ -296,7 +315,7 @@ a {
 .chip {
   flex: none;
   font-size: 14px;
-  border-radius: 22px;
+  border-radius: 0;
   color: var(--dim);
 }
 .chip[aria-pressed='true'] {
@@ -321,7 +340,7 @@ a {
 #q {
   width: 100%;
   height: 48px;
-  border-radius: 12px;
+  border-radius: 0;
   border: 1px solid var(--line);
   background: var(--up);
   padding: 0 14px;
@@ -597,7 +616,7 @@ input[type='range'] {
   width: 100%;
   min-width: 52px;
   height: 44px;
-  border-radius: 9px;
+  border-radius: 0;
   border: 1px solid var(--line);
   background: var(--up);
   text-align: center;
@@ -730,7 +749,7 @@ input[type='range'] {
   text-transform: uppercase;
   color: var(--dim);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 0;
   padding: 1px 6px;
 }
 .v {
@@ -803,7 +822,7 @@ input[type='range'] {
   padding: 0;
   width: min(420px, calc(100% - 32px));
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 0;
   background: var(--up);
   color: var(--ink);
 }
@@ -836,7 +855,7 @@ input[type='range'] {
   min-height: 44px;
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--bg);
 }
 .popup-nota {
@@ -863,16 +882,55 @@ input[type='range'] {
   font-weight: 600;
 }
 
+/* Teléfono: la marca y su subtítulo en una línea; la fila a lo ancho, debajo,
+ * con los botones repartiendo el ancho. 22 px entre las dos: el enlace de la
+ * marca (44 px, 16 bajo el texto) y el área de toque de los botones no se
+ * pisan. Si la letra del teléfono es más grande y no cabe, la fila pasa a dos
+ * líneas en vez de cortar un texto. */
+@media (max-width: 560px) {
+  #top {
+    row-gap: 22px;
+  }
+  .marca {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .marca h1 {
+    white-space: nowrap;
+  }
+  #barra {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    row-gap: 12px;
+    margin-left: 0;
+  }
+  #tb,
+  #tools {
+    flex: 1 1 auto;
+  }
+  #top button {
+    flex: 1 1 auto;
+    padding: 0 6px;
+  }
+}
 @media (max-width: 400px) {
   #top {
-    gap: 8px;
+    padding-inline: 12px;
+  }
+  #barra {
+    column-gap: 8px;
+  }
+  #tb,
+  #tools {
+    gap: 3px;
   }
   .marca-nombre {
     font-size: 14px;
   }
   #top button {
-    font-size: 13px;
-    padding: 0 10px;
+    font-size: 11.5px;
+    padding: 0 5px;
   }
 }
 @media (min-width: 820px) {
@@ -892,13 +950,7 @@ input[type='range'] {
     padding: 50px 28px 26px;
   }
   #top {
-    padding: 18px 28px 34px;
-  }
-  #tools {
-    left: auto;
-    right: 28px;
-    top: 78px;
-    display: grid;
+    padding: 18px 28px 30px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

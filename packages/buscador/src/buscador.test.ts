@@ -21,6 +21,7 @@ import {
   DF_ESTANDAR_ESTADO_SOLIDO,
   DF_ESTANDAR_VALVULAR,
   VERSION_FICHA,
+  completarEquipoWeb,
 } from './buscador.ts';
 import type { SpecsCrudasParlante, SpecsCrudasAmplificador, SpecsCrudasFuente, EquipoWeb, ResultadoProveedor, SolicitudBusqueda } from './buscador.ts';
 
@@ -360,4 +361,114 @@ test('manejarBusqueda: marca/modelo con espacios de más se recortan antes de co
   const r = await manejarBusqueda({ categoria: 'parlante', marca: '  Focal  ', modelo: '  Aria 906  ' }, { cache, buscarEnProveedor });
   assert.equal(r.ok, true);
   if (r.ok) assert.equal(r.equipo.nombre, 'Focal Aria 906');
+});
+
+// ── Forma del amplificador hallado en internet (la sala 3D) ─────────────
+// La sala dibuja tubos sólo si la búsqueda lo trata como valvular: la misma
+// decisión que su factor de amortiguamiento.
+test('construirAmplificadorWeb: valvular → forma "tubos"; estado sólido → sin forma (la de la categoría)', () => {
+  const tubos = construirAmplificadorWeb('X', 'Y', ampOk({ descripcionEs: 'Integrado a válvulas EL34 en push-pull.' }), 'https://example.com');
+  assert.equal(tubos.forma, 'tubos');
+  const solido = construirAmplificadorWeb('X', 'Y', ampOk({ descripcionEs: 'Integrado de estado sólido en clase AB.' }), 'https://example.com');
+  assert.equal(solido.forma, undefined);
+  assert.equal('forma' in solido, false, 'sin la clave: la ficha de estado sólido no cambia de formato');
+});
+test('construirAmplificadorWeb: "triode" (inglés) cuenta como valvular, igual que "triodo"', () => {
+  const a = construirAmplificadorWeb('X', 'Y', ampOk({ descripcionEs: null, descripcionEn: 'A single-ended 300B triode integrated amplifier.' }), 'https://example.com');
+  assert.equal(a.factorAmortiguamiento, DF_ESTANDAR_VALVULAR);
+  assert.equal(a.forma, 'tubos');
+});
+test('construirAmplificadorWeb: un híbrido (válvulas en la entrada, salida de estado sólido) NO es valvular: DF de estado sólido y sin tubos, como en el catálogo', () => {
+  for (const d of [
+    { descripcionEs: 'Integrado híbrido: entrada a válvulas 6922 y salida MOSFET.', descripcionEn: null },
+    { descripcionEs: null, descripcionEn: 'Hybrid integrated amplifier with a 12AX7 tube input stage.' },
+  ]) {
+    const a = construirAmplificadorWeb('X', 'Y', ampOk(d), 'https://example.com');
+    assert.equal(a.factorAmortiguamiento, DF_ESTANDAR_ESTADO_SOLIDO, JSON.stringify(d));
+    assert.equal(a.forma, undefined, JSON.stringify(d));
+  }
+});
+test('construirAmplificadorWeb: Line Magnetic es valvular aunque la descripción no lo diga (sus amplificadores son a válvulas)', () => {
+  const casos: [string, string, string | null][] = [
+    ['Line Magnetic', '211ia', null],
+    ['Line Magnetic', 'LM-211IA', 'Integrated amplifier with remote control.'],
+    ['line magnetic audio', 'LM-34IA', null],
+    ['', 'Line Magnetic LM-216IA', null],
+  ];
+  for (const [marca, modelo, d] of casos) {
+    const a = construirAmplificadorWeb(marca, modelo, ampOk({ descripcionEs: null, descripcionEn: d }), 'https://example.com');
+    assert.equal(a.factorAmortiguamiento, DF_ESTANDAR_VALVULAR, `${marca} ${modelo}`);
+    assert.equal(a.forma, 'tubos', `${marca} ${modelo}`);
+  }
+  const otra = construirAmplificadorWeb('Lineal', 'Magnet 1', ampOk(), 'https://example.com');
+  assert.equal(otra.forma, undefined, 'otra marca, sin palabra de válvulas: estado sólido');
+});
+
+// Las fichas en caché (VERSION_FICHA 2, hasta 180 días) no traen `forma`:
+// se completan al leerlas, sin pagar otra búsqueda.
+function enCacheV2(a: ReturnType<typeof construirAmplificadorWeb>, df: number) {
+  const { forma: _forma, ...sinForma } = a;
+  return { ...sinForma, factorAmortiguamiento: df };
+}
+test('completarEquipoWeb: lo que arma construirAmplificadorWeb ya está completo (mismo resultado)', () => {
+  for (const d of [
+    ampOk({ descripcionEs: 'Integrado a válvulas 300B.' }),
+    ampOk({ descripcionEs: 'Integrado de estado sólido.' }),
+    ampOk({ descripcionEn: 'Hybrid amplifier with a tube input stage.' }),
+    ampOk(),
+  ]) {
+    const a = construirAmplificadorWeb('X', 'Y', d, 'https://example.com');
+    assert.deepEqual(completarEquipoWeb(a), a);
+  }
+  const lm = construirAmplificadorWeb('Line Magnetic', '211ia', ampOk(), 'https://example.com');
+  assert.deepEqual(completarEquipoWeb(lm), lm);
+});
+test('completarEquipoWeb: valvular guardado antes de `forma` (DF 8) → tubos', () => {
+  const nuevo = construirAmplificadorWeb('X', 'Y', ampOk({ descripcionEs: 'Integrado a válvulas KT88.' }), 'https://example.com');
+  const viejo = enCacheV2(nuevo, DF_ESTANDAR_VALVULAR);
+  assert.equal((viejo as { forma?: string }).forma, undefined);
+  assert.deepEqual(completarEquipoWeb(viejo), nuevo);
+});
+test('completarEquipoWeb: un Line Magnetic guardado como estado sólido (DF 60, descripción sin válvulas) pasa a valvular: DF 8 y tubos', () => {
+  const nuevo = construirAmplificadorWeb('Line Magnetic', '211ia', ampOk({ descripcionEn: 'Integrated amplifier, 4 balanced inputs.' }), 'https://example.com');
+  const viejo = enCacheV2(nuevo, DF_ESTANDAR_ESTADO_SOLIDO);
+  const c = completarEquipoWeb(viejo);
+  assert.equal(c.factorAmortiguamiento, DF_ESTANDAR_VALVULAR);
+  assert.equal((c as { forma?: string }).forma, 'tubos');
+  assert.deepEqual(c, nuevo);
+});
+test('completarEquipoWeb: un híbrido guardado como valvular (DF 8) pasa a estado sólido: DF 60, sin tubos', () => {
+  const nuevo = construirAmplificadorWeb('X', 'Y', ampOk({ descripcionEs: 'Integrado híbrido con válvulas en la entrada.' }), 'https://example.com');
+  const viejo = enCacheV2(nuevo, DF_ESTANDAR_VALVULAR);
+  assert.deepEqual(completarEquipoWeb(viejo), nuevo);
+});
+test('completarEquipoWeb: estado sólido guardado (DF 60) queda igual', () => {
+  const a = construirAmplificadorWeb('NAD', 'C 316BEE', ampOk({ descripcionEs: 'Integrado de estado sólido.' }), 'https://example.com');
+  assert.deepEqual(completarEquipoWeb(enCacheV2(a, DF_ESTANDAR_ESTADO_SOLIDO)), a);
+});
+test('completarEquipoWeb: parlantes, fuentes y equipos del catálogo (sin el prefijo web:) no se tocan', () => {
+  const p = construirParlanteWeb('Focal', 'Aria 906', parlanteOk(), 'https://example.com');
+  assert.equal(completarEquipoWeb(p), p);
+  const f = construirFuenteWeb('dac', 'Line Magnetic', 'LM-32DAC', { salidaV: 2, impedanciaSalidaOhm: 100 }, 'https://example.com');
+  assert.equal(completarEquipoWeb(f), f, 'la regla de marca es sólo para amplificadores');
+  const delCatalogo = { ...construirAmplificadorWeb('Line Magnetic', 'LM-518IA', ampOk(), null), id: 'line-magnetic-lm-518ia' };
+  const { forma: _f, ...sinForma } = delCatalogo;
+  assert.equal(completarEquipoWeb(sinForma), sinForma);
+});
+test('manejarBusqueda: una ficha vieja de la caché sale completa (forma y DF de hoy) sin llamar al proveedor', async () => {
+  const { cache, almacen } = cacheFake();
+  const nuevo = construirAmplificadorWeb('Line Magnetic', '211ia', ampOk(), 'https://example.com');
+  almacen.set(claveCache('amplificador', 'Line Magnetic', '211ia'), enCacheV2(nuevo, DF_ESTANDAR_ESTADO_SOLIDO));
+  let llamadas = 0;
+  const buscarEnProveedor = async (): Promise<ResultadoProveedor> => {
+    llamadas++;
+    return { ok: false, codigo: 'sin-resultado' };
+  };
+  const r = await manejarBusqueda({ categoria: 'amplificador', marca: 'Line Magnetic', modelo: '211ia' }, { cache, buscarEnProveedor });
+  assert.equal(llamadas, 0, 'la búsqueda pagada no se repite');
+  assert.equal(r.ok, true);
+  if (r.ok) {
+    assert.equal(r.cacheado, true);
+    assert.deepEqual(r.equipo, nuevo);
+  }
 });

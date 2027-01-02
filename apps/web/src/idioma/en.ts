@@ -711,7 +711,7 @@ export const en: Textos = {
     seccionMedidas: 'Measurements',
     seccionSonido: 'See the sound',
     seccionNumeros: 'The numbers',
-    botonMedidas: 'Measurements',
+    botonMedidas: 'Dimensions',
     giro: 'The speakers point',
     giroOpciones: { asiento: 'At the seat', fijo: 'Fixed angle' },
     giroGrados: 'Toe-in',

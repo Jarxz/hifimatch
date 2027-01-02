@@ -279,7 +279,20 @@ async function revisarAncho(nombre, ancho) {
       .map((el) => (el.id || el.className || el.tagName) + ':' + el.textContent.trim().slice(0, 24) + ' (' + el.scrollWidth + '>' + el.clientWidth + ')');
     const fuera = [...document.querySelectorAll('#top *, #tools *, #frase *, #pie *')].filter((el) => visible(el)).filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && (b.left < -1 || b.right > innerWidth + 1); })
       .map((el) => (el.id || el.className || el.tagName) + ':' + el.textContent.trim().slice(0, 20));
-    const chicos = [...document.querySelectorAll('#panel button, #tools button, #tb button, #pie a')].filter(visible).filter((el) => { const b = el.getBoundingClientRect(); return b.height < 44 || b.width < 44; }).length;
+    // El área para el dedo: la caja más lo que suma su ::after (la barra de arriba se ve de 32 px y suma
+    // 6 px arriba y abajo), sólo si un toque en su borde llega al botón (verificar-accesibilidad-sala3d.mjs).
+    const toque = (el) => {
+      const b = el.getBoundingClientRect();
+      const a = getComputedStyle(el, '::after');
+      if (a.content === 'none' || a.position !== 'absolute') return [b.width, b.height];
+      const px = (v) => (/px$/.test(v) ? Math.max(0, -parseFloat(v)) : 0);
+      // La caja absoluta parte de dentro del borde: lo que sale del botón es el inset menos el borde.
+      const cs = getComputedStyle(el);
+      const t = Math.max(0, px(a.top) - (parseFloat(cs.borderTopWidth) || 0)), d = Math.max(0, px(a.bottom) - (parseFloat(cs.borderBottomWidth) || 0)), cx = (b.left + b.right) / 2;
+      const llega = (y) => { const e = document.elementFromPoint(cx, y); return !!e && (e === el || el.contains(e)); };
+      return (!t || llega(b.top - t + 1)) && (!d || llega(b.bottom + d - 1)) ? [b.width, b.height + t + d] : [b.width, b.height];
+    };
+    const chicos = [...document.querySelectorAll('#panel button, #tools button, #tb button, #pie a')].filter(visible).filter((el) => { const [w, h] = toque(el); return h < 44 || w < 44; }).length;
     // Las etiquetas de las cifras (Medidas, Los números): una cifra larga no las deja de una palabra por línea.
     const lineas = (el) => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; };
     const angostas = [...document.querySelectorAll('#panel .cifras dt')].filter(visible).map((dt) => ({ t: dt.textContent.trim().slice(0, 28), n: lineas(dt) })).filter((x) => x.n > 3).map((x) => x.t + ' (' + x.n + ' líneas)');

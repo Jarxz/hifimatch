@@ -175,6 +175,23 @@ const AYUDAS = `
   const __visible = (el) => { if (el.closest('.oculto, [hidden], [inert]')) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none' && el.getClientRects().length > 0; };
   const __desc = (el) => (el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.getAttribute('class') ? '.' + el.getAttribute('class').split(' ')[0] : '')) + ' «' + (el.getAttribute('aria-label') || el.textContent || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 28) + '»';
   const __controles = (raiz) => [...raiz.querySelectorAll(__sel)].filter((el) => __visible(el) && el.tabIndex >= 0 && !el.disabled);
+  // El área para el dedo: la caja del control más lo que agrega su «::after» con márgenes negativos (los
+  // botones de la barra de arriba se ven de 32 px y suman 6 px arriba y abajo). Sólo cuenta si un toque en
+  // el borde de esa área llega de verdad al control («elementFromPoint»): si algo la tapa, no suma nada.
+  const __toque = (el) => {
+    const b = el.getBoundingClientRect();
+    const a = getComputedStyle(el, "::after");
+    const px = (v) => (/px$/.test(v) ? Math.max(0, -parseFloat(v)) : 0);
+    if (a.content === "none" || a.position !== "absolute" || a.pointerEvents === "none") return { w: b.width, h: b.height, ok: true };
+    // La caja absoluta parte de dentro del borde: lo que sale del botón es el inset menos el borde.
+    const cs = getComputedStyle(el);
+    const fuera = (v, borde) => Math.max(0, px(v) - (parseFloat(borde) || 0));
+    const e = { t: fuera(a.top, cs.borderTopWidth), b: fuera(a.bottom, cs.borderBottomWidth), l: fuera(a.left, cs.borderLeftWidth), r: fuera(a.right, cs.borderRightWidth) };
+    const cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+    const llega = (x, y) => { const d = document.elementFromPoint(x, y); return !!d && (d === el || el.contains(d)); };
+    const ok = (!e.t || llega(cx, b.top - e.t + 1)) && (!e.b || llega(cx, b.bottom + e.b - 1)) && (!e.l || llega(b.left - e.l + 1, cy)) && (!e.r || llega(b.right + e.r - 1, cy));
+    return ok ? { w: b.width + e.l + e.r, h: b.height + e.t + e.b, ok } : { w: b.width, h: b.height, ok };
+  };
 `;
 const enPagina = (cuerpo) => c.evaluarSeguro(`(() => { ${AYUDAS} ${cuerpo} })()`);
 
@@ -188,9 +205,9 @@ const medirTamanos = (raiz = 'document') =>
     const chicos = [];
     const enLinea = [];
     for (const el of todos) {
-      const b = el.getBoundingClientRect();
-      if (b.width >= 43.5 && b.height >= 43.5) continue;
-      (enTexto(el) ? enLinea : chicos).push(__desc(el) + ' ' + Math.round(b.width) + '×' + Math.round(b.height));
+      const b = __toque(el);
+      if (b.w >= 43.5 && b.h >= 43.5) continue;
+      (enTexto(el) ? enLinea : chicos).push(__desc(el) + ' ' + Math.round(b.w) + '×' + Math.round(b.h) + (b.ok ? '' : ' (su área de toque no responde)'));
     }
     return { n: todos.length, chicos, enLinea };
   `);

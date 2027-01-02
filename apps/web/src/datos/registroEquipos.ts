@@ -15,13 +15,16 @@
  * debería sobrevivir más que la sesión que lo cargó.
  */
 import type { ParlanteCat, AmplificadorCat, FuenteCat } from '../../../../packages/data/src/tipos-catalogo.ts';
+import { completarEquipoWeb } from '../../../../packages/buscador/src/buscador.ts';
 
 export type EquipoRegistrado = ParlanteCat | AmplificadorCat | FuenteCat;
 
 const registro = new Map<string, EquipoRegistrado>();
 
+/** Completo (`completarEquipoWeb`): lo que llega de la pestaña
+ * (`cadena.equiposEnViaje`) puede venir de antes de un campo nuevo. */
 export function registrarEquipo(equipo: EquipoRegistrado): void {
-  registro.set(equipo.id, equipo);
+  registro.set(equipo.id, completarEquipoWeb(equipo));
 }
 
 export function buscarEnRegistro(id: string): EquipoRegistrado | null {

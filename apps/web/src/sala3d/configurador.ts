@@ -1407,7 +1407,7 @@ export function iniciarConfigurador(idiomaDeEntrada: Idioma): void {
   const s0 = snapshot(d0);
   const v0 = visual(d0);
   if (soportaWebgl()) {
-    controlador = iniciarSala3d({ vista, canvas, etiquetaAngulo, etiquetasCotas }, v0, extrasDe(d0, v0, s0), {
+    controlador = iniciarSala3d({ vista, canvas, etiquetaAngulo, etiquetasCotas, barraSuperior: porId<HTMLElement>('barra') }, v0, extrasDe(d0, v0, s0), {
       onArrastrar(objetivo: ObjetivoArrastre, punto: Punto) {
         // Hasta tocar lo que se cruce, y deslizándose por él (ADR-018).
         const nuevo = moverSinAtravesar(e, objetivo, punto, libre, visualDe);

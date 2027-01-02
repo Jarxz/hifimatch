@@ -24,16 +24,20 @@
         <a class="marca-nombre" href="./"><span>THE</span> HIFI MATCH</a>
         <h1 data-i18n="sala3d.marcaSub">Tu sala en 3D</h1>
       </div>
-      <div id="tb">
-        <button type="button" id="btn-libre" aria-pressed="false" data-i18n="sala3d.botonLibre">Mover libre</button>
-        <button type="button" id="btn-ejemplo" data-i18n="sala3d.botonEjemplo">Ejemplo</button>
+      <!-- Los cinco botones en una sola fila (pedido del dueño, 2026-12-31): en
+           teléfono, bajo la marca y a lo ancho, sin tapar la sala. -->
+      <div id="barra">
+        <div id="tb">
+          <button type="button" id="btn-libre" aria-pressed="false" data-i18n="sala3d.botonLibre">Mover libre</button>
+          <button type="button" id="btn-ejemplo" data-i18n="sala3d.botonEjemplo">Ejemplo</button>
+        </div>
+        <div id="tools" role="toolbar" aria-label="Vista de la sala" data-i18n-aria="sala3d.herramientasAria">
+          <button type="button" id="btn-modo" data-i18n="sala3d.botonPlanta">Planta</button>
+          <button type="button" id="btn-medidas" aria-pressed="false" data-i18n="sala3d.botonMedidas">Medidas</button>
+          <button type="button" id="btn-centrar" data-i18n="sala3d.botonCentrar">Centrar</button>
+        </div>
       </div>
     </header>
-    <div id="tools" role="toolbar" aria-label="Vista de la sala" data-i18n-aria="sala3d.herramientasAria">
-      <button type="button" id="btn-modo" data-i18n="sala3d.botonPlanta">Planta</button>
-      <button type="button" id="btn-medidas" aria-pressed="false" data-i18n="sala3d.botonMedidas">Medidas</button>
-      <button type="button" id="btn-centrar" data-i18n="sala3d.botonCentrar">Centrar</button>
-    </div>
     <div id="frase">
       <b id="frase-titulo" data-i18n="sala3d.cargando">Cargando tu sala…</b>
       <small id="frase-sub"></small>

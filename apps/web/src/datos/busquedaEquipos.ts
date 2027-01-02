@@ -6,6 +6,7 @@
  * así este módulo corre con `node --test` sin nada (ficha `buscador`).
  */
 import type { CategoriaBusqueda } from '../../../../packages/buscador/src/buscador.ts';
+import { completarEquipoWeb } from '../../../../packages/buscador/src/buscador.ts';
 import type { Idioma } from '../../../../packages/data/src/idioma.ts';
 import { buscarLocal, separarMarcaModelo } from './buscadorLocal.ts';
 import type { CategoriaLocal, EquipoCatalogo } from './buscadorLocal.ts';
@@ -129,7 +130,8 @@ export function interpretarRespuestaWeb(datos: unknown, estadoHttp?: number): Re
   if (d.ok === true) {
     const e = d.equipo as { id?: unknown; nombre?: unknown } | null | undefined;
     if (e && typeof e === 'object' && typeof e.id === 'string' && typeof e.nombre === 'string') {
-      return { tipo: 'encontrado', equipo: d.equipo as EquipoRegistrado };
+      // Completo antes de la lista: sus etiquetas de potencia y acople salen de la ficha.
+      return { tipo: 'encontrado', equipo: completarEquipoWeb(d.equipo as EquipoRegistrado) };
     }
     return { tipo: 'manual', motivo: 'error' };
   }

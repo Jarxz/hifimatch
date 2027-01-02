@@ -107,14 +107,36 @@ export const IMPEDANCIA_SALIDA_ESTANDAR_OHM = 200;
 export const DF_ESTANDAR_ESTADO_SOLIDO = 60;
 export const DF_ESTANDAR_VALVULAR = 8;
 
-const PALABRAS_VALVULAR = ['válvula', 'valvula', 'valvular', 'tubo', 'triodo', 'valve', 'tube'];
+const PALABRAS_VALVULAR = ['válvula', 'valvula', 'valvular', 'tubo', 'triodo', 'triode', 'valve', 'tube'];
+/** Un híbrido lleva válvulas en la entrada y salida de estado sólido, que es la
+ * que fija el factor de amortiguamiento: no es valvular. Mismo criterio que la
+ * forma del catálogo (`packages/data/src/forma.test.ts`). */
+const PALABRAS_HIBRIDO = ['híbrido', 'hibrido', 'hybrid'];
+/** Marcas cuyos amplificadores son a válvulas: un resultado de una de ellas es
+ * valvular aunque la descripción extraída no lo diga.
+ * - Line Magnetic: su sitio (lm-audio.com, consultado el 2026-12-31) describe a
+ *   válvulas 14 amplificadores y a ninguno de estado sólido o híbrido; 7, el
+ *   LM-211IA entre ellos, no dicen el tipo en el texto de su página. */
+const MARCAS_SOLO_VALVULARES = ['Line Magnetic'];
+
+function compacto(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function esHibrido(texto: string): boolean {
+  return PALABRAS_HIBRIDO.some((palabra) => texto.includes(palabra));
+}
 
 /** Detecta un amplificador valvular a partir de la descripción YA extraída
- * (nunca un campo nuevo que pedirle al proveedor) — la inmensa mayoría de
- * amplificadores del mercado son de estado sólido, así que ese es el
- * default cuando no hay ninguna palabra clave. */
-function esValvular(descripcionEs: string | null | undefined, descripcionEn: string | null | undefined): boolean {
+ * (nunca un campo nuevo que pedirle al proveedor) o de la marca
+ * (`MARCAS_SOLO_VALVULARES`, por el nombre: marca + modelo) — la inmensa
+ * mayoría de amplificadores del mercado son de estado sólido, así que ese es
+ * el default cuando no hay ninguna palabra clave. */
+function esValvular(descripcionEs: string | null | undefined, descripcionEn: string | null | undefined, nombre = ''): boolean {
   const texto = `${descripcionEs ?? ''} ${descripcionEn ?? ''}`.toLowerCase();
+  if (esHibrido(texto)) return false;
+  const n = compacto(nombre);
+  if (MARCAS_SOLO_VALVULARES.some((marca) => n.startsWith(compacto(marca)))) return true;
   return PALABRAS_VALVULAR.some((palabra) => texto.includes(palabra));
 }
 
@@ -270,7 +292,11 @@ function slug(s: string): string {
  *
  * Subir este número cada vez que cambie la FORMA de la ficha (campos
  * nuevos, estándares nuevos, saneo distinto). Las entradas viejas no se
- * borran: quedan inalcanzables y expiran solas por TTL.
+ * borran: quedan inalcanzables y expiran solas por TTL. Subirlo vuelve a
+ * pagar cada búsqueda guardada: lo que se deduce de la ficha guardada se
+ * completa al leerla (`completarEquipoWeb`), sin subirlo — así entraron la
+ * `forma` del amplificador y las reglas de híbrido y de marca de
+ * `esValvular` (2026-12-31).
  *
  *   v1 → formato inicial.
  *   v2 → estándares de categoría para acople eléctrico + descripción
@@ -409,7 +435,11 @@ export function construirAmplificadorWeb(marcaCruda: string, modeloCrudo: string
     sensEntradaMv = SENS_ENTRADA_ESTANDAR_MV;
     supuestos.push({ es: 'sensibilidad de entrada', en: 'input sensitivity' });
   }
-  const factorAmortiguamiento = esValvular(specs.descripcionEs, specs.descripcionEn) ? DF_ESTANDAR_VALVULAR : DF_ESTANDAR_ESTADO_SOLIDO;
+  // Valvular: el factor de amortiguamiento del arquetipo valvular y, en la
+  // sala 3D, el dibujo con tubos (la misma decisión para las dos cosas). De
+  // estado sólido, sin `forma`: la de la categoría.
+  const valvular = esValvular(specs.descripcionEs, specs.descripcionEn, `${marca} ${modelo}`);
+  const factorAmortiguamiento = valvular ? DF_ESTANDAR_VALVULAR : DF_ESTANDAR_ESTADO_SOLIDO;
   supuestos.push({ es: 'factor de amortiguamiento', en: 'damping factor' });
 
   return {
@@ -426,7 +456,33 @@ export function construirAmplificadorWeb(marcaCruda: string, modeloCrudo: string
     factorAmortiguamiento,
     chipsExtra: [],
     fuentes: fuenteUrl ? [fuenteUrl] : [],
+    ...(valvular ? { forma: 'tubos' as const } : {}),
   };
+}
+
+const PREFIJO_AMPLIFICADOR_WEB = `${EQUIPO_WEB_PREFIJO}amplificador:`;
+
+/** Un equipo hallado en internet tal como lo arma hoy `construirAmplificadorWeb`.
+ * Las fichas que la caché guardó antes (`VERSION_FICHA` 2, hasta 180 días) no
+ * traen `forma` ni las reglas de híbrido y de marca de `esValvular`: se
+ * completan al leerlas, desde lo que la ficha ya trae, sin pagar otra
+ * búsqueda. Lo que no es un amplificador `web:` vuelve tal cual (el mismo
+ * objeto); aplicarla dos veces da lo mismo. */
+export function completarEquipoWeb<T extends EquipoWeb>(equipo: T): T {
+  if (!equipo.id.startsWith(PREFIJO_AMPLIFICADOR_WEB)) return equipo;
+  const a = equipo as AmplificadorCat;
+  // La respuesta de `/api` sólo se valida en `id` y `nombre`: sin descripción, no se rompe.
+  const es = a.descripcion?.es ?? '';
+  const en = a.descripcion?.en ?? '';
+  // DF 8 = la búsqueda ya lo trató como valvular (sólo `esValvular` lo pone):
+  // vale aunque el saneo de la descripción haya cortado la palabra.
+  const valvular = esValvular(es, en, a.nombre) || (a.factorAmortiguamiento === DF_ESTANDAR_VALVULAR && !esHibrido(`${es} ${en}`.toLowerCase()));
+  const factorAmortiguamiento = valvular ? DF_ESTANDAR_VALVULAR : a.factorAmortiguamiento === DF_ESTANDAR_VALVULAR ? DF_ESTANDAR_ESTADO_SOLIDO : a.factorAmortiguamiento;
+  const forma = valvular ? ('tubos' as const) : undefined;
+  if (factorAmortiguamiento === a.factorAmortiguamiento && a.forma === forma) return equipo;
+  const { forma: _anterior, ...resto } = a;
+  const completo: AmplificadorCat = { ...resto, factorAmortiguamiento, ...(forma ? { forma } : {}) };
+  return completo as T;
 }
 
 export function construirFuenteWeb(categoria: 'streamer' | 'dac', marcaCruda: string, modeloCrudo: string, specs: SpecsCrudasFuente, fuenteUrl: string | null): FuenteCat {
@@ -512,7 +568,7 @@ export async function manejarBusqueda(solicitud: SolicitudBusqueda, deps: Depend
   const clave = claveCache(solicitud.categoria, marca, modelo);
 
   const cacheado = await deps.cache.get(clave);
-  if (cacheado) return { ok: true, equipo: cacheado, cacheado: true };
+  if (cacheado) return { ok: true, equipo: completarEquipoWeb(cacheado), cacheado: true };
 
   const resultado = await deps.buscarEnProveedor({ categoria: solicitud.categoria, marca, modelo });
   if (!resultado.ok) return { ok: false, codigo: resultado.codigo };

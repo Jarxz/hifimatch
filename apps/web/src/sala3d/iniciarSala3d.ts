@@ -39,6 +39,9 @@ export interface ElementosSala3d {
   etiquetaAngulo: HTMLElement;
   /** Donde van las etiquetas de las cotas de «Medidas» (una por cota). */
   etiquetasCotas?: HTMLElement;
+  /** La fila de botones de arriba: la planta deja libre la sala hasta su borde
+   * de abajo (en teléfono va bajo la marca; en escritorio, a su lado). */
+  barraSuperior?: HTMLElement;
 }
 
 export interface CallbacksSala3d {
@@ -264,12 +267,13 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
     const alto = Math.max(1, el.vista.clientHeight);
     const B = limites;
     if (modo === 'planta') {
-      // Deja libre lo que tapan la barra de arriba, la frase de abajo y los
-      // botones del costado.
+      // Deja libre lo que tapan la barra de arriba (medida: su alto cambia
+      // con el ancho) y la frase de abajo, con un margen a los costados.
       const tel = telefono();
-      const arriba = tel ? 118 : 80;
+      const barra = el.barraSuperior?.getBoundingClientRect();
+      const arriba = barra && barra.height > 0 ? Math.max(0, barra.bottom - el.vista.getBoundingClientRect().top) + 10 : tel ? 96 : 70;
       const abajo = tel ? 74 : 100;
-      const lado = tel ? 70 : 200;
+      const lado = tel ? 40 : 80;
       const U = B.x1 - B.x0;
       const D = B.y1 - B.y0;
       const radio = (v: number, u: number): number => Math.max(((v / 2 + 0.1) * alto) / Math.max(120, alto - arriba - abajo), ((u / 2 + 0.1) * alto) / Math.max(120, ancho - lado)) / TN;
