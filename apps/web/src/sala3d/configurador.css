@@ -914,7 +914,39 @@ input[type='range'] {
     padding: 0 6px;
   }
 }
+/* Teléfono y tableta vertical: el panel gasta menos en márgenes, para que
+ * «La sala está abierta hacia» entre completa sin quitarle alto a la sala. Los
+ * controles siguen en 44 px. */
+@media (max-width: 819px) {
+  #panel {
+    height: min(47vh, 370px);
+  }
+  #chips {
+    padding-block: 8px 6px;
+  }
+  #cuerpo {
+    padding-top: 2px;
+  }
+  .row {
+    min-height: 44px;
+  }
+  .lab {
+    margin-top: 6px;
+  }
+  #pie {
+    padding-block: 0;
+  }
+  #frase {
+    padding-bottom: 8px;
+  }
+}
 @media (max-width: 400px) {
+  #frase b {
+    font-size: 17px;
+  }
+  #frase small {
+    font-size: 13px;
+  }
   #top {
     padding-inline: 12px;
   }

@@ -25,6 +25,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { construirEscenaSala3d, crearCamaras, crearIluminacion, liberarObjeto, liberarTexturasSala3d, ALTURA_CAIDA_M } from './escenaSala3d.ts';
 import type { EscenaSala3d, ExtrasEscena, MuroTocado, ObjetivoArrastre, SlotEquipo } from './escenaSala3d.ts';
+import { encuadrarSala } from './encuadre.ts';
 import type { DisposicionVisualSala3d, LimitesSala } from './geometriaSala3d.ts';
 import type { Punto } from '../../../../packages/engine/src/sala.ts';
 
@@ -42,6 +43,10 @@ export interface ElementosSala3d {
   /** La fila de botones de arriba: la planta deja libre la sala hasta su borde
    * de abajo (en teléfono va bajo la marca; en escritorio, a su lado). */
   barraSuperior?: HTMLElement;
+  /** La marca y su subtítulo: los muros no suben hasta ahí. */
+  marca?: HTMLElement;
+  /** El título de la frase de abajo: en teléfono, el encuadre 3D termina sobre él. */
+  frase?: HTMLElement;
 }
 
 export interface CallbacksSala3d {
@@ -284,11 +289,24 @@ export function iniciarSala3d(el: ElementosSala3d, inicial: DisposicionVisualSal
       goal.tz = (B.y0 + B.y1) / 2 - Math.cos(giroPlanta) * k;
       return;
     }
+    if (telefono()) {
+      // La sala va en el área libre entre los botones y la frase (encuadre.ts).
+      const marco = el.vista.getBoundingClientRect();
+      const barra = el.barraSuperior?.getBoundingClientRect();
+      const frase = el.frase?.getBoundingClientRect();
+      const arribaPx = barra && barra.height > 0 ? Math.max(0, barra.bottom - marco.top) + 6 : 96;
+      const marca = el.marca?.getBoundingClientRect();
+      const marcaPx = marca ? Math.max(0, marca.bottom - marco.top) + 2 : 0;
+      // Mínimo de 70: al abrir, la frase todavía no tiene su segunda línea.
+      const abajoPx = Math.max(70, frase && frase.height > 0 ? marco.bottom - frase.top + 6 : 0);
+      Object.assign(goal, encuadrarSala(B, goal.a, goal.e, TN, { anchoPx: ancho, altoPx: alto, arribaPx, abajoPx, ladoPx: 10, marcaPx }, RADIO_MIN, RADIO_MAX));
+      return;
+    }
     const aspecto = ancho / alto;
     const m = Math.max((B.x1 - B.x0) * 1.12, B.y1 * 0.84, 3);
-    goal.r = m * (aspecto < 1 ? 2.5 / Math.max(0.62, aspecto) : telefono() ? 2.1 : 2.45);
+    goal.r = m * (aspecto < 1 ? 2.5 / Math.max(0.62, aspecto) : 2.45);
     goal.tx = (B.x0 + B.x1) / 2;
-    goal.ty = B.altoM * (telefono() ? 0.22 : 0.1);
+    goal.ty = B.altoM * 0.1;
     goal.tz = B.y1 * 0.47;
   }
 
